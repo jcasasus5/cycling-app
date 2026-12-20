@@ -37,3 +37,10 @@ for offset in np.arange(-3, 3.1, .5):
     mesh -= correction
 assert z.shape == (555,888)
 np.rint(z*10).astype('<i2').tofile(lab/'assets/terrain.bin')
+
+# Outer ridges. IGN WCS Elevacion4258_25, Lat(43.11,43.36), Long(-6.12,-5.72).
+# PNOA-MA OI.OrthoimageCoverage (EPSG:4326), bbox -5.96,43.21,-5.88,43.26.
+with rasterio.open('/tmp/hill.tif') as hills:
+    ridge = hills.read(1)[::6, ::6]
+    assert ridge.shape == (185, 296)
+    ridge.astype('<i2').tofile(lab/'assets/ridges.bin')

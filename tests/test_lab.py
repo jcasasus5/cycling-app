@@ -98,3 +98,13 @@ def test_grimone_inline_ranges(monkeypatch):
         assert response.content == b"ab"
     for value in ["bytes=4-1", "bytes=-0", f"bytes={size}-", "bytes=0-1,4-5"]:
         assert client.get(url, headers={"Range": value}).status_code == 416
+
+
+def test_angliru_mountain_assets():
+    client = TestClient(app)
+    base = "/static/lab/assets/"
+    assert len(client.get(base + "ridges.bin").content) == 185 * 296 * 2
+    for name in ("angliru-pnoa.jpg", "rock_face_03.jpg"):
+        response = client.get(base + name)
+        assert response.headers["content-type"] == "image/jpeg"
+        assert response.content.startswith(b"\xff\xd8")

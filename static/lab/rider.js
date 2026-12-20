@@ -1,7 +1,7 @@
 import * as T from "./three/three.module.min.js";
 const v = (...p) => new T.Vector3(...p),
   up = v(0, 1, 0);
-export function rider(parent) {
+export function rider(parent, alpine = false) {
   const bike = new T.Group();
   parent.add(bike);
   const carbon = 0x17212b,
@@ -112,6 +112,32 @@ export function rider(parent) {
     );
     stripe.material.side = T.DoubleSide;
   }
+  if (alpine) {
+    // Curved number panel stitched to the back of the jersey.
+    const cloth = document.createElement("canvas");
+    cloth.width = 256;
+    cloth.height = 160;
+    const ctx = cloth.getContext("2d");
+    ctx.fillStyle = "#f8f6df";
+    ctx.fillRect(0, 0, 256, 160);
+    ctx.fillStyle = "#133a39";
+    ctx.fillRect(0, 0, 256, 44);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "white";
+    ctx.font = "bold 32px system-ui";
+    ctx.fillText("CLIMBER", 128, 34);
+    ctx.fillStyle = "#17212b";
+    ctx.font = "900 112px system-ui";
+    ctx.fillText("21", 128, 143);
+    const patch = shape(
+      jersey,
+      new T.CylinderGeometry(0.18, 0.16, 0.172, 24, 1, true, -0.78, 1.56),
+      0xffffff,
+      v(0, -0.013, 0.01),
+    );
+    patch.material.map = new T.CanvasTexture(cloth);
+    patch.material.map.colorSpace = T.SRGBColorSpace;
+  }
   bone(v(0, 1.43, -0.24), v(0, 1.55, -0.33), 0.077, skin);
   oval(v(0, 1.56, -0.35), 0.098, 0.124, 0.116, skin);
   oval(v(0, 1.62, -0.34), 0.123, 0.086, 0.164, carbon);
@@ -164,8 +190,11 @@ export function rider(parent) {
       crank(v(s * 0.07, 0.3, 0.06), ankle.clone().add(v(0, -0.1, 0)));
     };
   });
-  return (phase, m) => {
-    bike.rotation.z = 0.006 * Math.sin(phase);
+  return (phase, m, slope = 0) => {
+    const effort = alpine ? Math.min(1, Math.max(0, slope) * 6) : 0;
+    bike.rotation.z = (0.006 + effort * 0.018) * Math.sin(phase);
+    jersey.rotation.z = -0.026 * effort * Math.sin(phase);
+    jersey.position.y = 1.29 + effort * 0.008 * Math.cos(2 * phase);
     legs.forEach((move) => move(phase));
     wheels.forEach((w) => (w.rotation.x = -m / 0.338));
   };

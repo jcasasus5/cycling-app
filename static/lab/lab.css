@@ -308,3 +308,13 @@ nav[inert] {
   z-index: 2;
   white-space: nowrap;
 }
+#sky.preparing::after {
+  content: "Preparando el Angliru…";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #123e37;
+  white-space: nowrap;
+  font-weight: 650;
+}

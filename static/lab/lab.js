@@ -2,7 +2,7 @@ import { framing } from "./framing.js";
 import { FtmsTrainer } from "../ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
-let mode = new URLSearchParams(location.search).get("mode") || "original";
+let mode = new URLSearchParams(location.search).get("mode") || "alpine";
 const grimone = mode === "grimone";
 let sample = mode === "video" || grimone;
 const videoMode = sample || mode === "local";
@@ -493,6 +493,7 @@ async function renderScene() {
   const version = ++sceneVersion;
   draw = null;
   const host = $("sky");
+  host.classList.toggle("preparing", mode === "alpine");
   for (const canvas of host.querySelectorAll("canvas")) {
     canvas
       .getContext("webgl2")
@@ -505,7 +506,7 @@ async function renderScene() {
     const original = usingProfile || (!videoMode && mode !== "alpine");
     const module = original
       ? await import("./scene.js")
-      : await import("./alpine.js");
+      : await import("./alpine.js?v=2");
     if (version !== sceneVersion) return;
     const render = await module.scene(host, points, videoMode && !usingProfile);
     if (version !== sceneVersion) return;
@@ -515,6 +516,8 @@ async function renderScene() {
     $("fallback").textContent =
       "Vista 3D no disponible. El perfil sigue activo.";
     console.warn(e);
+  } finally {
+    if (version === sceneVersion) host.classList.remove("preparing");
   }
 }
 if (film.error) videoError();
