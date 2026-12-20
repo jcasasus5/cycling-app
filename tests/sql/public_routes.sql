@@ -105,6 +105,15 @@ select pg_temp.check_that((select count(*)=1 from routes where name='Mi ruta'), 
 delete from routes where id=(select value::bigint from fixtures where key='copy');
 select pg_temp.check_that((select count(*)=0 from routes), 'copier can delete own copy');
 
+insert into fixtures select 'fixed', to_jsonb(public.create_route(
+  value || '{"name":"Portalet · 3D","segments":[],"original_image_path":"/static/lab/assets/portalet-preview.jpg"}'::jsonb
+)) from fixtures where key='draft';
+select pg_temp.check_that((select count(*)=0 from route_segments), 'fixed climb needs no editable segments');
+select public.create_activity((select value from fixtures where key='activity_draft') ||
+  jsonb_build_object('route_id',(select value from fixtures where key='fixed')));
+select pg_temp.check_that((select count(*)=1 from activities where route_name='Portalet · 3D' and status='partial'),
+  'fixed climb has separate activity history');
+
 set local role anon;
 do $$ begin
   begin

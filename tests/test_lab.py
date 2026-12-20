@@ -140,24 +140,24 @@ def test_personal_3d_routes():
       import {readFileSync} from 'node:fs';
       import {climbs,climbFor,climbProfile,ridingSegment} from './climbs.js';
       global.fetch = async url => ({ok:true,json:async()=>JSON.parse(readFileSync(url.split('/').pop()))});
-      const summits = {navafria:1771,morcuera:1773,navacerrada:1856,aubisque:1708,blanque:1037};
-      assert.equal(climbs.length,5);
+      const summits = {angliru:1555,portalet:1793,navafria:1771,morcuera:1773,navacerrada:1856,aubisque:1708,blanque:1037};
+      assert.equal(climbs.length,7);
       for(const c of climbs){
         const profile=await climbProfile(c);
-        const {points,draft}=profile;
+        const {points}=profile;
         const scene=JSON.parse(readFileSync(c.id+'-scene.json'));
         assert.equal(points.length,scene.rows.length);
-        assert.equal(readFileSync('assets/'+c.id+'-terrain.bin').length,2*scene.grid[4]*scene.grid[5]);
-        assert.equal(readFileSync('assets/'+c.id+'-ridges.bin').length,360*400*2);
-        for(const suffix of ['ortho','preview'])assert.equal(readFileSync('assets/'+c.id+'-'+suffix+'.jpg')[0],255);
-        assert.equal(climbFor({...draft,is_owner:true}),c);
-        assert.equal(c.stats.distance_km,draft.distance_km);
-        assert.equal(c.stats.elevation_gain_m,Math.round(draft.elevation_gain_m));
-        assert.equal(climbFor({...draft,is_owner:false}),undefined);
-        assert.ok(Math.abs(draft.end_altitude_m-summits[c.id])<3);
-        assert.equal(draft.segments.at(-1).end_km,draft.distance_km);
+        if(scene.grid) assert.equal(readFileSync('assets/'+c.id+'-terrain.bin').length,2*scene.grid[4]*scene.grid[5]);
+        if(scene.grid) assert.equal(readFileSync('assets/'+c.id+'-ridges.bin').length,360*400*2);
+        for(const suffix of [c.id==='angliru'?'pnoa':'ortho','preview'])assert.equal(readFileSync('assets/'+c.id+'-'+suffix+'.jpg')[0],255);
+        assert.equal(climbFor({name:c.name,is_owner:true}),undefined);
+        assert.equal(climbFor({original_image_path:'/static/lab/assets/'+c.id+'-preview.jpg'}),c);
+        assert.equal(c.stats.distance_km,(points.length-1)/200);
+        assert.equal(c.stats.elevation_gain_m, Math.round(points.slice(1).reduce((sum,p,i)=>sum+Math.max(0,p[2]-points[i][2]),0)));
+        assert.ok(Math.abs(points.at(-1)[2]-summits[c.id])<3);
+        assert.ok(!('segments' in profile));
         assert.equal(ridingSegment({reconstruction:profile},1).grade_percent,points[200][3]);
-        assert.ok(points.every(p=>Math.abs(p[3])<17));
+        assert.ok(points.every(p=>Math.abs(p[3])<(c.id==="angliru"?26:17)));
       }
       for(const name of ['Morcuera desde Rascafría','Navacerrada desde La Granja','Marie Blanque desde Bielle','Otro puerto']){
         assert.equal(climbFor({name,is_owner:true}),undefined);

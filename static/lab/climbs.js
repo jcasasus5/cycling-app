@@ -1,5 +1,44 @@
 export const climbs = [
   {
+    id: "angliru",
+    mode: "alpine",
+    name: "Angliru",
+    from: "La Vega",
+    stats: {
+      distance_km: 12.28,
+      elevation_gain_m: 1228,
+      end_altitude_m: 1554.85,
+      avg_grade_percent: 9.84,
+      max_grade_percent: 22.8,
+    },
+    stops: [
+      [0, "La Vega"],
+      [5800, "Tramo duro"],
+      [9925, "Rampa máxima"],
+      [11900, "Meta ↗"],
+    ],
+  },
+  {
+    id: "portalet",
+    name: "Portalet",
+    from: "Laruns",
+    fr: true,
+    stats: {
+      distance_km: 29.62,
+      elevation_gain_m: 1302,
+      end_altitude_m: 1793.45,
+      avg_grade_percent: 4.29,
+      max_grade_percent: 10.1,
+    },
+    stops: [
+      [0, "Laruns"],
+      [13930, "Gabas"],
+      [18200, "Fabrèges"],
+      [24325, "Galerías"],
+      [29300, "Frontera"],
+    ],
+  },
+  {
     id: "navafria",
     stats: {
       distance_km: 11.47,
@@ -10,8 +49,6 @@ export const climbs = [
     },
     name: "Navafría",
     from: "Lozoya",
-    match: /\bnava ?fria\b/,
-    exclude: /segovia|torrecaballeros/,
   },
   {
     id: "morcuera",
@@ -24,8 +61,6 @@ export const climbs = [
     },
     name: "La Morcuera",
     from: "Miraflores de la Sierra",
-    match: /\bmorcuera\b/,
-    exclude: /rascafria|alameda/,
   },
   {
     id: "navacerrada",
@@ -38,8 +73,6 @@ export const climbs = [
     },
     name: "Navacerrada",
     from: "Collado Villalba",
-    match: /\bnavacerrada\b/,
-    exclude: /granja|revueltas|segovia|cercedilla|valsain/,
   },
   {
     id: "aubisque",
@@ -52,8 +85,6 @@ export const climbs = [
     },
     name: "Aubisque",
     from: "Laruns",
-    match: /\b(aubisque|aubisuqe)\b/,
-    exclude: /soulor|argeles|arrens/,
     fr: true,
   },
   {
@@ -67,59 +98,53 @@ export const climbs = [
     },
     name: "Marie Blanque",
     from: "Escot",
-    match: /\bmarie[ -]?blanque\b/,
-    exclude: /bielle|bilheres|ossau/,
     fr: true,
   },
 ];
 export function climbFor(route) {
-  if (!route?.is_owner) return;
-  const title = route.name
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase();
-  const found = climbs.filter(
-    (c) => c.match.test(title) && !c.exclude.test(title),
+  return climbs.find(
+    (c) =>
+      route?.original_image_path ===
+      "/static/lab/assets/" + c.id + "-preview.jpg",
   );
-  if (found.length === 1) return found[0];
-}
-export async function climbProfile(climb) {
-  const response = await fetch("/static/lab/" + climb.id + ".json");
-  if (!response.ok) throw Error("No se pudo cargar el perfil 3D.");
-  const points = await response.json();
-  const distance_km = (points.length - 1) / 200;
-  const start_altitude_m = points[0][2],
-    end_altitude_m = points.at(-1)[2];
-  const segments = [];
-  // Store an editable summary. The trainer reads the finer samples directly.
-  for (let i = 0; i < points.length - 1; i += 20) {
-    const j = Math.min(i + 20, points.length - 1);
-    segments.push({
-      start_km: i / 200,
-      end_km: j / 200,
-      start_altitude_m: points[i][2],
-      end_altitude_m: points[j][2],
-      grade_percent: +(((points[j][2] - points[i][2]) * 20) / (j - i)).toFixed(
-        2,
-      ),
-    });
-  }
-  const draft = {
-    name: climb.name + " desde " + climb.from,
-    is_public: false,
-    distance_km,
-    start_altitude_m,
-    end_altitude_m,
-    segments,
-    elevation_gain_m: points
-      .slice(1)
-      .reduce((sum, p, i) => sum + Math.max(0, p[2] - points[i][2]), 0),
-    avg_grade_percent: (end_altitude_m - start_altitude_m) / (10 * distance_km),
-    max_grade_percent: Math.max(...points.map((p) => p[3])),
-  };
-  return { draft, points, climb };
 }
 
+export async function climbProfile(climb) {
+  const response = await fetch("/static/lab/" + climb.id + ".json");
+  if (!response.ok) throw Error("No se pudo cargar el puerto 3D.");
+  const points = await response.json();
+  if (points.length !== Math.round(climb.stats.distance_km * 200) + 1)
+    throw Error("Perfil 3D incompleto.");
+  return { points, climb };
+}
+
+export function drawClimbProfile(chart, points, m) {
+  const ctx = chart.getContext("2d"),
+    end = (points.length - 1) * 5;
+  const heights = points.map((p) => p[2]),
+    low = Math.min(...heights),
+    span = Math.max(1, Math.max(...heights) - low);
+  const w = (chart.width = chart.clientWidth * 2),
+    h = (chart.height = chart.clientHeight * 2);
+  points.forEach(([, , z, g], i) => {
+    ctx.fillStyle =
+      g >= 15
+        ? "#ca4934"
+        : g >= 10
+          ? "#f28849"
+          : g >= 6
+            ? "#e9c14c"
+            : "#55ac86";
+    ctx.fillRect(
+      ((i * 5) / end) * w,
+      h - 12 - ((z - low) / span) * (h - 18),
+      Math.ceil((w * 5) / end),
+      h,
+    );
+  });
+  ctx.fillStyle = "#123e37";
+  ctx.fillRect((m / end) * (w - 5), 0, 5, h);
+}
 export function ridingSegment(route, km) {
   const points = route.reconstruction.points;
   const i = Math.min(Math.floor(km * 200), points.length - 2);
@@ -160,23 +185,39 @@ export function mountRide(slot, training, profile, cadence) {
       host.textContent =
         "3D no disponible. Puedes seguir entrenando con el perfil.";
   }
-  import("./alpine.js?v=4")
+  import("./alpine.js?v=5")
     .then(async ({ scene }) => {
       if (ride !== current) return;
-      const draw = await scene(host, profile.points, false, profile.climb);
+      const weather = {
+        get value() {
+          return training.weather || "morning";
+        },
+      };
+      const draw = await scene(
+        host,
+        profile.points,
+        false,
+        profile.climb,
+        weather,
+      );
       if (ride !== current) return;
       host.firstChild.remove();
       let phase = 0,
         last = performance.now(),
         meters = training.km * 1000,
-        dirty = true;
+        dirty = true,
+        light;
       current.observer = new ResizeObserver(() => (dirty = true));
       current.observer.observe(host);
       function frame(now) {
         if (ride !== current) return;
         const dt = Math.min(0.25, (now - last) / 1000);
         last = now;
-        const target = training.km * 1000;
+        const target = training.preview ?? training.km * 1000;
+        if (light !== weather.value) {
+          light = weather.value;
+          dirty = true;
+        }
         const next = training.running
           ? Math.min(
               target,
@@ -185,7 +226,8 @@ export function mountRide(slot, training, profile, cadence) {
             )
           : target;
         if (dirty || next !== meters) {
-          if (next !== meters) phase += (dt * cadence() * Math.PI) / 30;
+          if (training.running && next !== meters)
+            phase += (dt * cadence() * Math.PI) / 30;
           meters = next;
           try {
             draw(meters, phase);

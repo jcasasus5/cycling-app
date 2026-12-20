@@ -178,3 +178,20 @@ def test_cloud_activity_remains_readable_without_visible_route(monkeypatch, rout
     auth = AuthContext("owner", "token")
     assert supabase_db.get_activity(auth, 1).activity.route_name == "Nombre conservado"
     assert supabase_db.list_activities(auth)[0].route_id == route_id
+
+
+def test_fixed_climbs_have_independent_segment_free_history(client, route_draft):
+    assert client.post("/api/climbs/unknown").status_code == 404
+    for key in ["angliru", "portalet", "morcuera", "navafria", "navacerrada", "aubisque", "blanque"]:
+        fixed = client.post(f"/api/climbs/{key}").json()
+        assert fixed["is_owner"] and not fixed["is_public"]
+        assert client.post(f"/api/climbs/{key}").json()["id"] == fixed["id"]
+        url = f"/api/routes/{fixed['id']}"
+        assert client.get(url).json()["segments"] == []
+        assert client.put(url, json=route_draft).status_code == 409
+        assert client.post(url + "/duplicate").status_code == 409
+        assert client.delete(url).status_code == 409
+        forged = dict(route_draft, original_image_path=fixed["original_image_path"])
+        assert client.post("/api/routes", json=forged).status_code == 409
+        own = client.post("/api/routes", json=dict(route_draft, name=fixed["name"])).json()
+        assert own["id"] != fixed["id"] and own["segments"]

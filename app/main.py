@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import db, strava, supabase_db
 from app.auth import AuthContext, auth_enabled, local_mode, public_config, require_user
+from app.climbs import require_editable, router as climbs_router
 from app.lab_video import router as lab_video_router
 from app.models import (
     Activity,
@@ -31,6 +32,7 @@ from app.secrets import decrypt_secret, encrypt_secret
 
 app = FastAPI(title="Climber Indoor Cycling", version="0.1.0")
 app.include_router(lab_video_router)
+app.include_router(climbs_router)
 
 
 @app.on_event("startup")
@@ -51,6 +53,7 @@ def list_routes(auth: AuthContext = Depends(require_user)) -> list[Route]:
 
 @app.post("/api/routes", response_model=RouteWithSegments)
 def create_route(draft: RouteCreate, auth: AuthContext = Depends(require_user)) -> RouteWithSegments:
+    require_editable(draft)
     return supabase_db.create_route(auth, draft) if auth_enabled() else db.create_route(draft)
 
 
@@ -69,8 +72,10 @@ def update_route(
     auth: AuthContext = Depends(require_user),
 ) -> RouteWithSegments:
     existing = get_route(route_id, auth)
+    require_editable(existing)
     if not existing.is_owner:
         raise HTTPException(status_code=403, detail="Solo el creador puede editar esta ruta. Duplícala para tener tu propia copia.")
+    require_editable(draft)
     route = supabase_db.update_route(auth, route_id, draft) if auth_enabled() else db.update_route(route_id, draft)
     if route is None:
         raise HTTPException(status_code=404, detail="Ruta no encontrada.")
@@ -79,6 +84,7 @@ def update_route(
 
 @app.post("/api/routes/{route_id}/duplicate", response_model=RouteWithSegments)
 def duplicate_route(route_id: int, auth: AuthContext = Depends(require_user)) -> RouteWithSegments:
+    require_editable(get_route(route_id, auth))
     route = supabase_db.duplicate_route(auth, route_id) if auth_enabled() else db.duplicate_route(route_id)
     if route is None:
         raise HTTPException(status_code=404, detail="Ruta no encontrada.")
@@ -88,6 +94,7 @@ def duplicate_route(route_id: int, auth: AuthContext = Depends(require_user)) ->
 @app.delete("/api/routes/{route_id}", status_code=204)
 def delete_route(route_id: int, auth: AuthContext = Depends(require_user)) -> None:
     existing = get_route(route_id, auth)
+    require_editable(existing)
     if not existing.is_owner:
         raise HTTPException(status_code=403, detail="Solo el creador puede eliminar esta ruta.")
     if auth_enabled():

@@ -2551,24 +2551,6 @@ input[type="checkbox"] {
   }
 }
 
-.climb-library {
-  margin-top: 20px;
-  padding: 18px;
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-}
-.climb-library h4 { margin: 0 0 10px; }
-.climb-library > div {
-  padding: 9px 0;
-  border-top: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.climb-library strong { flex: 1 1 220px; }
-.climb-library a, .modal-header a { color: #106a58; font-weight: 650; }
 .climb-stage {
   height: clamp(310px, 48vh, 640px);
   border-radius: 18px;
@@ -2578,8 +2560,8 @@ input[type="checkbox"] {
   place-items: center;
 }
 .climb-stage canvas { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
-.ride-view + .chart-shell .chart { height: 175px; }
-.climb-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+
 .ride-view { position: relative; }
 .ride-hud {
   position: absolute;
@@ -2595,3 +2577,78 @@ input[type="checkbox"] {
   font-weight: 700;
 }
 .training-hero:has(+ .training-layout .ride-view) h2 { font-size: clamp(22px, 3vw, 32px); }
+.fixed-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,205px),1fr));
+  gap: 14px;
+}
+.fixed-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  white-space: normal;
+  background: white;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 18px;
+  color: var(--ink);
+  gap: 0;
+}
+.fixed-card img { width: 100%; height: 132px; object-fit: cover; }
+.fixed-card span { padding: 14px 15px 10px; }
+.fixed-card strong { display: block; font-size: 19px; }
+.fixed-card small { font-size: 13px; font-weight: 500; color: #536e65; }
+.fixed-card b { margin-top:auto; padding: 0 15px 16px; font-size: 14px; color: #0c715d; }
+.ride-panel { background: white; border-radius: 20px; overflow: hidden; min-width: 0; }
+.ride-title, .ride-grade {
+  position: absolute;
+  top: 16px;
+  color: white;
+  display: grid;
+  text-shadow: 0 1px 5px #142920a6;
+}
+.ride-title { left: 18px; max-width: 58%; }
+.ride-title small, .ride-grade small { font-weight: 750; font-size: 10px; letter-spacing: .1em; }
+.ride-title strong, .ride-grade strong { font-size: clamp(20px, 2.5vw, 36px); letter-spacing: -.05em; }
+.ride-grade { right: 14px; text-align:center; background:#0b322ee0; padding:10px 14px; border-radius:14px; }
+.ride-grade strong { color: #daf980; }
+.ride-controls { display:grid; gap: 10px; padding:16px; color:#123e37; font-size:14px; }
+.ride-controls > div { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+.ride-controls a { color:#106a58; font-weight:650; }
+.ride-controls select { width:auto; min-width:0; padding:7px; }
+.ride-controls button { background:none; border:none; box-shadow:none; padding:3px 0; font-size:13px; color:#235846; }
+.ride-profile { position:relative; }
+.ride-profile canvas { width:100%; height:100px; }
+.ride-profile input { position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; cursor:ew-resize; }
+.ride-profile:focus-within { outline:2px solid #126c56; }
+@media (max-width: 640px) {
+  .fixed-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap:10px; }
+  .fixed-card img { height:100px; }
+  .fixed-card span { padding:10px; }
+  .fixed-card strong { font-size:16px; }
+  .fixed-card b { padding:0 10px 12px; font-size:12px; }
+  .ride-controls { padding:12px; font-size:12px; }
+  .ride-controls button { font-size:11px; }
+}
+.route-tabs {
+  display:flex;
+  gap:4px;
+  padding:5px;
+  background:#e2eee8;
+  border-radius:16px;
+  width:fit-content;
+}
+.route-tabs button { border:0; background:transparent; min-width:105px; color:#245448; box-shadow:none; }
+.route-tabs button[aria-pressed=true] { background:#103f36; color:white; }
+.lab-more { color:#106a58; justify-self:start; font-weight:650; }
+@media (max-width: 640px) {
+  .training-hero:has(+ .training-layout .ride-view) { padding: 14px; gap: 12px; }
+  .training-hero:has(+ .training-layout .ride-view) .actions {
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .training-hero:has(+ .training-layout .ride-view) button { padding: 8px; font-size: 13px; }
+  .ride-controls > div { flex-wrap:wrap; }
+}

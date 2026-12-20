@@ -431,16 +431,16 @@ async function landscape(world, points, mode) {
     far = [],
     farUV = [],
     triangles = [],
-    count = climb || fr ? 360 : 296;
-  for (let j = 0; j < (climb || fr ? 400 : 185); j++)
+    count = data.grid || fr ? 360 : 296;
+  for (let j = 0; j < (data.grid || fr ? 400 : 185); j++)
     for (let i = 0; i < count; i++) {
       const k = j * count + i,
-        lon = climb
+        lon = data.grid
           ? west - 0.12 + ((width + 0.24) * i) / 359
           : fr
             ? -0.61 + (0.4 * i) / 359
             : -6.12 + ((6 * i + 0.5) * 0.4) / 1776,
-        lat = climb
+        lat = data.grid
           ? north + 0.12 - ((height + 0.24) * j) / 399
           : fr
             ? 43.09 - (0.4 * j) / 399

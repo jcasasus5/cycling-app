@@ -1,4 +1,4 @@
-import { climbs } from "./climbs.js";
+import { climbs, drawClimbProfile } from "./climbs.js?v=2";
 import { framing } from "./framing.js";
 import { FtmsTrainer } from "../ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
@@ -58,7 +58,7 @@ function playVideo() {
     } else if (!film.error) videoError();
   });
 }
-if (climb) {
+if (climb && !portalet) {
   const link = document.createElement("a");
   link.href = "?mode=" + mode;
   link.textContent = climb.name + " 3D";
@@ -170,8 +170,6 @@ function configure() {
     buttons[1].dataset.m = Math.round(end / 10) * 5;
     buttons[3].dataset.m = end - (grimone ? 300 : 30);
   }
-  low = Math.min(...points.map((p) => p[2]));
-  span = Math.max(...points.map((p) => p[2])) - low;
   $("file").onchange = () => {
     const file = $("file").files[0];
     if (!file) return;
@@ -197,7 +195,6 @@ function configure() {
     ) +
     " m";
 }
-let low, span;
 configure();
 async function switchLocal(url) {
   busy = true;
@@ -386,29 +383,9 @@ setInterval(async () => {
     pending = false;
   }
 }, 1000);
-const chart = $("chart"),
-  ctx = chart.getContext("2d");
+const chart = $("chart");
 function profile() {
-  const w = (chart.width = chart.clientWidth * 2),
-    h = (chart.height = chart.clientHeight * 2);
-  points.forEach(([, , z, g], i) => {
-    ctx.fillStyle =
-      g >= 15
-        ? "#ca4934"
-        : g >= 10
-          ? "#f28849"
-          : g >= 6
-            ? "#e9c14c"
-            : "#55ac86";
-    ctx.fillRect(
-      ((i * 5) / end) * w,
-      h - 12 - ((z - low) / span) * (h - 18),
-      Math.ceil((w * 5) / end),
-      h,
-    );
-  });
-  ctx.fillStyle = "#123e37";
-  ctx.fillRect((m / end) * (w - 5), 0, 5, h);
+  drawClimbProfile(chart, points, m);
 }
 let painted = -1;
 $("weather").onchange = () => (painted = -1);
@@ -559,7 +536,7 @@ async function renderScene() {
     const original = usingProfile || (!videoMode && !alpine);
     const module = original
       ? await import("./scene.js")
-      : await import("./alpine.js?v=4");
+      : await import("./alpine.js?v=5");
     if (version !== sceneVersion) return;
     const render = await module.scene(
       host,
