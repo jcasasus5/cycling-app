@@ -14,8 +14,12 @@
     <nav aria-label="Experimentos">
       <a href="?mode=original">Original</a
       ><a href="?mode=alpine">A · Angliru 3D</a
-      ><a href="?mode=video">B · Vídeo real</a>
+      ><a href="?mode=grimone">B · Vídeo real</a>
     </nav>
+    <div id="rides" hidden>
+      <a href="?mode=grimone">Col de Grimone <span>8,63 km</span></a>
+      <a href="?mode=video">Valdrôme <span>265 m</span></a>
+    </div>
     <div id="source" hidden>
       <span id="caption"
         >Valdrôme · 265 m con GPS ·
@@ -37,8 +41,9 @@
       /></label>
     </div>
     <section id="stage">
-      <video muted playsinline preload="auto" hidden id="film"></video>
+      <video muted playsinline preload="metadata" hidden id="film"></video>
       <div id="sky"></div>
+      <span id="buffering" hidden>Cargando vídeo…</span>
       <div class="title">
         <small>ASTURIAS &nbsp; / &nbsp; LA VEGA</small>
         <h1>Angliru</h1>
@@ -95,10 +100,11 @@
       </p>
       <p>
         En A el relieve procede del IGN. Texturas y cielo de
-        <a href="https://polyhaven.com/">Poly Haven (CC0)</a>. En B el vídeo de
-        muestra usa su propio GPS. Para probar el Angliru selecciona una
-        grabación completa de La Vega a la meta. Se reproduce localmente, sin
-        subirla, con sincronización aproximada por duración y distancia.
+        <a href="https://polyhaven.com/">Poly Haven (CC0)</a>. En B cada
+        grabación incluye su GPS y una trayectoria estimada sobre el asfalto.
+        Para probar el Angliru selecciona una grabación completa de La Vega a la
+        meta. Se reproduce localmente, sin subirla, con sincronización
+        aproximada por duración y distancia.
       </p>
       <p>
         Carretera y pendientes estimadas cada 5 m con suavizado. El paisaje es

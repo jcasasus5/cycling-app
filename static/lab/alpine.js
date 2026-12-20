@@ -1,3 +1,4 @@
+import { contactOffset } from "./framing.js";
 import * as T from "./three/three.module.min.js";
 import { rider } from "./rider.js";
 const V = (...a) => new T.Vector3(...a),
@@ -244,7 +245,7 @@ export async function scene(host, points, video) {
     world.add(plane);
   }
   let width, height;
-  return (m, phase, heading = 0) => {
+  return (m, phase, { center = 0.5, heading = 0 } = {}) => {
     if (width !== host.clientWidth || height !== host.clientHeight) {
       width = host.clientWidth;
       height = host.clientHeight;
@@ -259,7 +260,15 @@ export async function scene(host, points, video) {
     group.rotation.y = Math.atan2(-dir.x, -dir.z);
     group.rotation.x = Math.asin(dir.y);
     if (video) {
-      // Pivot around the back wheel, keeping its contact patch stationary.
+      // Shift the rider and its projected shadow together, pivoting on the rear tyre.
+      camera.setViewOffset(
+        width,
+        height,
+        -contactOffset(center, width, height),
+        0,
+        width,
+        height,
+      );
       group.rotation.y = -heading;
       group.position.x = 0.5 * Math.sin(heading);
     }

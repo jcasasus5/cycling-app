@@ -3,34 +3,67 @@ import { FtmsTrainer } from "../ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
 let mode = new URLSearchParams(location.search).get("mode") || "original";
-const videoMode = mode === "video" || mode === "local";
-let sample = mode === "video";
+const grimone = mode === "grimone";
+let sample = mode === "video" || grimone;
+const videoMode = sample || mode === "local";
+const route = grimone ? "grimone" : "valdrome";
+const title = grimone ? "Col de Grimone" : "Valdrôme";
 const film = $("film");
+function videoError() {
+  if (running) stop("Error de vídeo");
+  $("fallback").textContent = sample
+    ? "No se pudo cargar la grabación. Recarga la página o prueba la otra ruta."
+    : "No se pudo abrir el vídeo. Prueba con MP4 H.264.";
+  controls();
+}
 document
   .querySelector(
     'nav a[href="?mode=' +
-      (videoMode ? "video" : mode === "alpine" ? "alpine" : "original") +
+      (videoMode ? "grimone" : mode === "alpine" ? "alpine" : "original") +
       '"]',
   )
   .setAttribute("aria-current", "page");
 $("source").hidden = !videoMode;
 film.hidden = !videoMode;
+$("rides").hidden = !videoMode;
 if (sample) {
-  film.src = "assets/valdrome.mp4";
-  document.querySelector("h1").textContent = "Valdrôme";
-  document.querySelector(".title small").textContent = "FRANCIA / COL DU FAYS";
+  document
+    .querySelector('#rides a[href="?mode=' + mode + '"]')
+    .setAttribute("aria-current", "page");
+  if (grimone) {
+    const author = $("caption").querySelector("a");
+    author.href =
+      "https://cycling.vangestel.online/indoor/videos/france/col-de-grimone-2/";
+    $("caption").firstChild.textContent = "45 min 38 s · ";
+    author.nextSibling.textContent = " · Vídeo y GPS adaptados · ";
+  }
+  film.preload = grimone ? "metadata" : "auto";
+  film.src = grimone
+    ? "https://github.com/jcasasus5/cycling-app/releases/download/lab-grimone-v1/grimone.mp4"
+    : "assets/valdrome.mp4";
+  document.querySelector("h1").textContent = title;
+  document.querySelector(".title small").textContent = grimone
+    ? "FRANCIA / DRÔME"
+    : "FRANCIA / COL DU FAYS";
   $("pace").value = "12";
 }
 if (mode === "local") {
   $("caption").textContent =
     "Angliru · Vídeo local completo · Sincronización lineal aproximada";
 }
-let points = await fetch(sample ? "valdrome.json" : "angliru.json")
+const road = sample
+  ? await fetch(route + "-road.json")
+      .then((r) => r.json())
+      .catch(() => null)
+  : null;
+if (sample && !road)
+  $("fallback").textContent = "Sin trayectoria. Vista en primera persona.";
+let points = await fetch(sample ? route + ".json" : "angliru.json")
   .then((r) => r.json())
   .catch(() => null);
 if (!points?.length) {
   status("No se pudo cargar el puerto. Recarga la página.");
-  throw Error("Falta Angliru");
+  throw Error("Falta el perfil de la ruta");
 }
 let end = (points.length - 1) * 5;
 function configure() {
@@ -42,12 +75,12 @@ function configure() {
   $("peak").dataset.m = peak * 5;
   $("seek").max = end;
   if (sample) {
-    document.title = "Valdrôme · Climber Lab";
+    document.title = title + " · Climber Lab";
     const buttons = document.querySelectorAll("[data-m]");
     buttons[0].textContent = "Salida";
     buttons[1].textContent = "Mitad";
     buttons[1].dataset.m = Math.round(end / 10) * 5;
-    buttons[3].dataset.m = end - 30;
+    buttons[3].dataset.m = end - (grimone ? 300 : 30);
   }
   low = Math.min(...points.map((p) => p[2]));
   span = Math.max(...points.map((p) => p[2])) - low;
@@ -66,7 +99,7 @@ function configure() {
   };
 
   $("summary").textContent =
-    (sample ? end + " m" : (end / 1000).toFixed(2) + " km") +
+    (end < 1000 ? end + " m" : (end / 1000).toFixed(2) + " km") +
     " · +" +
     Math.round(
       points.reduce(
@@ -86,8 +119,8 @@ async function switchLocal(url) {
     if (!r.ok) throw Error("No se pudo cargar el Angliru");
     points = await r.json();
     sample = false;
-    film.style.transform = "";
-    film.style.objectPosition = "";
+    $("sky").style.opacity = "";
+    $("rides").querySelector("[aria-current]")?.removeAttribute("aria-current");
     mode = "local";
     document.title = "Angliru · Climber Lab";
     m = 0;
@@ -137,7 +170,8 @@ const bike = new FtmsTrainer({
 function controls() {
   $("play").disabled =
     busy || (videoMode && (!Number.isFinite(film.duration) || !!film.error));
-  document.querySelector("nav").inert = running || busy || bike.connected;
+  document.querySelector("nav").inert = $("rides").inert =
+    running || busy || bike.connected;
   $("upload").hidden = running || busy || bike.connected;
   $("play").textContent = running
     ? "Pausar"
@@ -277,19 +311,15 @@ function profile() {
 }
 let painted = -1;
 film.onloadedmetadata = () => {
-  if ($("fallback").textContent.startsWith("No se pudo abrir"))
+  if ($("fallback").textContent.startsWith("No se pudo"))
     $("fallback").textContent = "";
   controls();
   painted = -1;
 };
-film.onerror = () => {
-  if (running) stop("Error de vídeo");
-  $("fallback").textContent =
-    "No se pudo abrir el vídeo. Prueba con MP4 H.264.";
-  controls();
-};
+film.onerror = videoError;
+if (film.error) videoError();
 function syncFilm(speed) {
-  if (!Number.isFinite(film.duration)) return;
+  if (!Number.isFinite(film.duration) || film.error) return;
   const i = Math.min(points.length - 2, Math.floor(m / 5));
   const seconds = sample
     ? (points[i + 1][4] - points[i][4]) / 5
@@ -297,12 +327,12 @@ function syncFilm(speed) {
   const target = sample ? points[i][4] + (m - i * 5) * seconds : m * seconds;
   const drift = target - film.currentTime;
   const rate = (speed * seconds) / 3.6;
-  if (!running || rate < 0.25 || rate > 4) {
+  if (!running || rate < 0.25 || rate > 8) {
     film.pause();
     if (!film.seeking && Math.abs(drift) > 0.08) film.currentTime = target;
   } else {
     if (!film.seeking && Math.abs(drift) > 0.65) film.currentTime = target;
-    film.playbackRate = Math.max(0.25, Math.min(4, rate + drift * 0.25));
+    film.playbackRate = Math.max(0.25, Math.min(8, rate + drift * 0.25));
     if (film.paused)
       film.play().catch((e) => {
         if (e.name !== "AbortError" && running)
@@ -310,18 +340,16 @@ function syncFilm(speed) {
       });
   }
 }
-// Pan the recording instead of sliding the avatar across the screen.
-// Align the original image and the extra crop around the same road point.
-let filmTime = -1;
-let heading = 0;
-function alignRoad(seconds) {
-  const view = framing(seconds);
-  const zoom = 1.28;
-  film.style.objectPosition = view.center * 100 + "% 75%";
-  film.style.transform =
-    "translateX(" + (0.5 - view.center) * zoom * 100 + "%) scale(" + zoom + ")";
-  heading = view.heading;
-  filmTime = seconds;
+// Use the presented frame rather than the playback clock during buffering.
+let presented = null,
+  filmTime = -1;
+let pose = { center: 0.5, heading: 0 };
+if (sample && film.requestVideoFrameCallback) {
+  function onFrame(_, metadata) {
+    presented = metadata.mediaTime;
+    if (sample) film.requestVideoFrameCallback(onFrame);
+  }
+  film.requestVideoFrameCallback(onFrame);
 }
 function frame(now) {
   const dt = Math.min(1, Math.max(0, (now - last) / 1000));
@@ -341,9 +369,18 @@ function frame(now) {
         : 0
       : 82
     : 0;
-  m = Math.min(end, m + (speed * dt) / 3.6);
+  // Do not outrun a remote stream during a seek. The target must stay
+  // stable until enough data arrives or repeated seek requests starve playback.
+  const buffering =
+    sample &&
+    (film.seeking ||
+      film.readyState < 2 ||
+      (!film.paused && film.readyState < 3));
+  if (!buffering) m = Math.min(end, m + (speed * dt) / 3.6);
   if (videoMode) syncFilm(speed);
-  phase += (dt * rpm * Math.PI) / 30;
+  $("buffering").hidden =
+    !sample || !!film.error || !buffering || (!running && !film.seeking);
+  if (!buffering) phase += (dt * rpm * Math.PI) / 30;
   if (m >= end && running) stop("¡Has llegado a la meta!");
   if (painted !== m) {
     $("seek").value = m;
@@ -355,11 +392,18 @@ function frame(now) {
   $("speed").textContent = speed.toFixed(1);
   $("rpm").textContent = Math.round(rpm);
   $("watts").textContent = running && live ? (data.power_w ?? "—") : "—";
-  const newFrame = sample && !film.seeking && filmTime !== film.currentTime;
-  if (newFrame) alignRoad(film.currentTime);
-  if (draw && (running || painted !== m || newFrame)) {
+  const displayed = presented ?? film.currentTime;
+  const newFrame = sample && road && !film.seeking && filmTime !== displayed;
+  if (newFrame) {
+    filmTime = displayed;
+    pose = framing(road, displayed);
+    // Finish in first person as the filming bike pans to the summit sign.
+    if (grimone)
+      $("sky").style.opacity = Math.max(0, Math.min(1, 2732 - displayed));
+  }
+  if (draw && ((running && !buffering) || painted !== m || newFrame)) {
     try {
-      draw(m, phase, sample ? heading : 0);
+      draw(m, phase, sample ? pose : undefined);
     } catch (error) {
       draw = null;
       $("fallback").textContent =
@@ -375,10 +419,11 @@ ready();
 requestAnimationFrame(frame);
 new ResizeObserver(() => (painted = -1)).observe(chart);
 try {
-  draw =
-    mode === "alpine" || videoMode
-      ? await (await import("./alpine.js")).scene($("sky"), points, videoMode)
-      : (await import("./scene.js")).scene($("sky"), points);
+  if (!sample || road)
+    draw =
+      mode === "alpine" || videoMode
+        ? await (await import("./alpine.js")).scene($("sky"), points, videoMode)
+        : (await import("./scene.js")).scene($("sky"), points);
   painted = -1;
 } catch (e) {
   $("fallback").textContent = "Vista 3D no disponible. El perfil sigue activo.";

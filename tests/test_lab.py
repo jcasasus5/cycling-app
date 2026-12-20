@@ -35,20 +35,41 @@ def test_lab_comparison_assets_and_video_timing():
     assert chunk.content[4:8] == b"ftyp"
 
 
-def test_valdrome_framing_keeps_video_inside_stage():
+def test_grimone_ascent_and_timing():
+    client = TestClient(app)
+    points = client.get("/static/lab/grimone.json").json()
+    assert len(points) == 1727
+    assert points[0][4] == 0
+    assert points[-1][4] == 2738
+    assert all(a[4] < b[4] for a, b in zip(points, points[1:]))
+    assert 427 < sum(max(0, b[2]-a[2]) for a, b in zip(points, points[1:])) < 429
+
+
+def test_rider_follows_video_position_and_survives_seeks():
     import subprocess
     from pathlib import Path
 
     subprocess.run(["node", "--input-type=module", "-e", """
       import assert from 'node:assert/strict';
-      import { framing } from './framing.js';
-      let last = framing(0);
-      for (let frame = 0; frame <= 2250; frame++) {
-        const view = framing(frame / 25);
-        assert(Math.abs(view.center - .5) * 1.28 <= .14);
-        assert(Math.abs(view.center - last.center) < .002);
-        assert(Math.abs(view.heading) < .2);
-        last = view;
+      import {readFileSync} from 'node:fs';
+      import { framing, contactOffset } from './framing.js';
+      for (const [route,count] of [['valdrome',180],['grimone',5477]]) {
+        const samples = JSON.parse(readFileSync(route+'-road.json'));
+        assert.equal(samples.length,count);
+        let last = framing(samples,0), min = 1, max = 0;
+        for (let frame=0; frame<count*12.5; frame++) {
+          const view = framing(samples,frame/25);
+          min=Math.min(min,view.center);
+          max=Math.max(max,view.center);
+          assert(Math.abs(view.center - last.center) < .009);
+          assert(Math.abs(view.heading) < .30);
+          assert(Math.abs(contactOffset(view.center,390,363)) < 155);
+          last=view;
+        }
+        assert(max-min > .10);
+        assert.equal(framing(samples,9999).center,samples.at(-1)[0]);
+        assert.equal(framing(samples,0).center,samples[0][0]);
       }
-      assert(framing(20).heading < 0 && framing(74).heading > 0);
+      assert.equal(contactOffset(.625,960,440),120);
+      assert.equal(contactOffset(.625,390,360),80);
     """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
