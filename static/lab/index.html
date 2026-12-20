@@ -5,14 +5,16 @@
     content="width=device-width,initial-scale=1"
   />
   <title>Angliru · Climber Lab</title>
-  <link rel="stylesheet" href="lab.css?v=4" />
+  <link rel="stylesheet" href="lab.css?v=5" />
   <header>
     <a href="/">← Climber</a><b>LAB &nbsp; / &nbsp; 01</b
     ><span>Prueba pública</span>
   </header>
   <main>
     <nav aria-label="Experimentos">
-      <a href="?mode=alpine">Angliru 3D</a><a href="?mode=original">Original</a
+      <a href="?mode=alpine">Angliru 3D</a
+      ><a href="?mode=portalet">Portalet 3D</a
+      ><a href="?mode=original">Original</a
       ><a href="?mode=grimone">Vídeo real</a>
     </nav>
     <div id="rides" hidden>
@@ -84,6 +86,10 @@
           <option value="12">12 km/h</option>
           <option value="24" selected>24 km/h</option>
           <option value="60">60 km/h</option></select
+        ><select hidden id="weather" aria-label="Luz y tiempo">
+          <option value="morning">Mañana</option>
+          <option value="evening">Tarde</option>
+          <option value="mist">Niebla</option></select
         ><button id="pair">Conectar rodillo</button
         ><span id="status" role="status">Cargando recorrido…</span>
       </div>
@@ -101,9 +107,11 @@
       </p>
       <p>
         Angliru 3D usa relieve MDT05 y MDT25 del IGN y ortofoto PNOA-MA ©
-        Instituto Geográfico Nacional de España. Vegetación y mobiliario
-        recreados. Texturas y cielo de
-        <a href="https://polyhaven.com/">Poly Haven (CC0)</a>. En vídeo cada
+        Instituto Geográfico Nacional de España. Portalet usa BD TOPO, LiDAR HD,
+        relieve y ortofoto del IGN francés (Licence Ouverte 2.0) y Copernicus
+        DEM GLO-30. Fachadas, protecciones sin cartografiar y tiempo simulados.
+        <a href="sources/geography.md">Fuentes y precisión</a>. Texturas y cielo
+        de <a href="https://polyhaven.com/">Poly Haven (CC0)</a>. En vídeo cada
         grabación incluye su GPS y una trayectoria estimada sobre el asfalto.
         Para probar el Angliru selecciona una grabación completa de La Vega a la
         meta. Se reproduce localmente, sin subirla, con sincronización
@@ -111,7 +119,7 @@
       </p>
       <p>
         Carretera y pendientes estimadas cada 5 m con suavizado. El paisaje es
-        ilustrativo. Trazado ©
+        ilustrativo. Trazado del Angliru y elementos de ambas rutas ©
         <a href="https://www.openstreetmap.org/copyright"
           >OpenStreetMap y colaboradores (ODbL)</a
         >
@@ -119,9 +127,10 @@
         <a href="https://www.ign.es">Instituto Geográfico Nacional de España</a
         >, MDT05 vía WCS,
         <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
-        <a href="angliru.json" download>Datos derivados (ODbL)</a>.
+        <a href="angliru.json" download>Angliru (ODbL)</a> ·
+        <a href="portalet.json" download>Portalet</a>.
       </p>
     </details>
   </main>
-  <script type="module" src="lab.js?v=4"></script>
+  <script type="module" src="lab.js?v=5"></script>
 </html>

@@ -42,7 +42,7 @@ function canopy() {
 }
 
 // Derive the downhill side from the terrain beyond the road cut.
-function roadside(world, route, at, forward, ground, rock) {
+function roadside(world, route, at, forward, rock, data, half, fr) {
   const box = new T.BoxGeometry();
   const stone = new T.DodecahedronGeometry(1, 1);
   // Perturb matching vertices equally, keeping each stone watertight.
@@ -84,14 +84,17 @@ function roadside(world, route, at, forward, ground, rock) {
   const meadow = new T.MeshLambertMaterial({ side: T.DoubleSide });
   const dummy = new T.Object3D();
   const sections = [];
-  const materials = [metal, granite, meadow];
-  const geometries = [box, stone, blade];
+  const materials = [metal, granite, meadow, granite];
+  const geometries = [box, stone, blade, box];
   const end = (route.length - 1) * 5;
   const post = new T.CylinderGeometry(0.035, 0.035, 1.55, 8);
   const panel = new T.PlaneGeometry(0.82, 0.93);
   function marker(d, chunk) {
     const dir = forward(d);
-    const p = at(d).addScaledVector(dir.clone().cross(up).normalize(), 3.34);
+    const p = at(d).addScaledVector(
+      dir.clone().cross(up).normalize(),
+      half(d) + 0.49,
+    );
     const pole = new T.Mesh(post, metal);
     pole.position.copy(p).y += 0.56;
     pole.castShadow = true;
@@ -105,7 +108,7 @@ function roadside(world, route, at, forward, ground, rock) {
     ctx.fillRect(6, 63, 212, 187);
     ctx.textAlign = "center";
     ctx.font = "bold 34px system-ui";
-    ctx.fillText("ANGLIRU", 112, 45);
+    ctx.fillText(fr ? "PORTALET" : "ANGLIRU", 112, 45, 208);
     ctx.fillStyle = "#183938";
     ctx.font = "bold 70px system-ui";
     ctx.fillText(d / 1000 + " km", 112, 147);
@@ -122,7 +125,7 @@ function roadside(world, route, at, forward, ground, rock) {
   }
   for (let start = 0; start < end; start += 100) {
     const chunk = new T.Group();
-    const batches = [[], [], []];
+    const batches = [[], [], [], []];
     if (start % 1000 === 0) marker(start, chunk);
     function put(type, p, w, h, l, color, angle = 0, tilt = 0) {
       dummy.position.copy(p);
@@ -132,24 +135,56 @@ function roadside(world, route, at, forward, ground, rock) {
       batches[type].push([dummy.matrix.clone(), new T.Color(color)]);
     }
     for (const s of [-1, 1]) {
-      const mid = at(start + 50);
-      const side = forward(start + 50)
-        .cross(up)
-        .normalize()
-        .multiplyScalar(s);
-      const drop = mid.y - ground(mid.clone().addScaledVector(side, 32));
-      const bank = drop < -3;
-      const rail = drop > 4;
       function offset(d, x, h) {
         const p = at(d).addScaledVector(
           forward(d).cross(up).normalize(),
-          s * x,
+          s * (x + half(d) - 2.85),
         );
         p.y += h;
         return p;
       }
       for (let d = start; d < Math.min(end, start + 100); d += 2.5) {
         const seed = d * 2 + s * 539;
+        const row = data.rows[Math.floor(d / 5)],
+          side = s < 0 ? 2 : 7;
+        const rise = row[side] / 10,
+          kind = row[side + 1],
+          covered = row[1] < 0;
+        const bank = rise > 3.5;
+        const rail = kind === 1 || (!kind && (rise < -3.2 || row[1] > 0));
+        function beam(x, y, w, h, color, type = 0) {
+          const a = offset(d, x, y),
+            b = offset(d + 2.5, x, y),
+            v = b.clone().sub(a);
+          put(
+            type,
+            a.lerp(b, 0.5),
+            w,
+            h,
+            v.length() + 0.085,
+            color,
+            Math.atan2(v.x, v.z),
+            -Math.asin(v.y / v.length()),
+          );
+        }
+        if (covered) {
+          if (s === 1)
+            beam(2.85 - half(d), 5.35, half(d) * 2 + 2, 0.65, 0x93938a);
+          if (row[1] === -1 || rise >= row[s < 0 ? 7 : 2] / 10)
+            beam(3.43, 2.38, 0.54, 5.55, 0x83827a);
+          else if (d % 5 === 0)
+            put(0, offset(d, 3.35, 2.4), 0.52, 5.6, 0.52, 0xa19886);
+          continue;
+        }
+        if (row[12] && !kind && !row[1]) {
+          beam(3.75, -0.24, 1.77, 0.67, 0xb7b2a7);
+          continue;
+        }
+        if (kind === 2) {
+          const h = Math.max(1.3, Math.min(3, rise * 0.37));
+          beam(3.52, h / 2 - 0.28, 0.65, h + 0.6, 0xa29983, 3);
+          beam(3.52, h + 0.05, 0.74, 0.15, 0x9b998e);
+        }
         if (rail) {
           const a = offset(d, 3.13, 0.66),
             b = offset(d + 2.5, 3.13, 0.66);
@@ -190,13 +225,16 @@ function roadside(world, route, at, forward, ground, rock) {
               angle,
             );
         }
-        if (bank || rand(seed + 21) < 0.2) {
+        if (
+          !kind &&
+          ((bank && rand(seed + 13) < 0.52) || rand(seed + 21) < 0.07)
+        ) {
           const size = bank
             ? 0.7 + rand(seed + 7) * 1.5
             : 0.23 + rand(seed + 1) * 0.48;
           put(
             1,
-            offset(d, 3.75 + size, -0.65),
+            offset(d, 4.1 + size, -0.45),
             size,
             size * (1 + rand(seed + 4)),
             size * 1.35,
@@ -205,7 +243,7 @@ function roadside(world, route, at, forward, ground, rock) {
             rand(seed + 12),
           );
         }
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < 5; i++) {
           const n = seed * 13 + i,
             x = 3.12 + rand(n + 78) * 1.85;
           put(
@@ -252,20 +290,25 @@ function roadside(world, route, at, forward, ground, rock) {
   };
 }
 
-async function landscape(world, points) {
+async function landscape(world, points, fr) {
+  const prefix = fr ? "portalet-" : "";
   const loader = new T.TextureLoader();
-  const [grass, asphalt, sky, rock, ortho, buffer, ridges] = await Promise.all([
-    ...[
-      "aerial_grass_rock",
-      "aerial_asphalt_01",
-      "sky",
-      "rock_face_03",
-      "angliru-pnoa",
-    ].map((name) => loader.loadAsync("assets/" + name + ".jpg")),
-    ...["terrain", "ridges"].map((name) =>
-      fetch("assets/" + name + ".bin").then((r) => r.arrayBuffer()),
-    ),
-  ]);
+  const [grass, asphalt, sky, rock, ortho, buffer, ridges, data] =
+    await Promise.all([
+      ...[
+        "aerial_grass_rock",
+        "aerial_asphalt_01",
+        "sky",
+        "rock_face_03",
+        fr ? "portalet-ortho" : "angliru-pnoa",
+      ].map((name) => loader.loadAsync("assets/" + name + ".jpg")),
+      ...["terrain", "ridges"].map((name) =>
+        fetch("assets/" + prefix + name + ".bin").then((r) => r.arrayBuffer()),
+      ),
+      fetch((fr ? "portalet" : "angliru") + "-scene.json").then((r) =>
+        r.json(),
+      ),
+    ]);
   for (const tex of [grass, asphalt, sky, rock, ortho]) {
     tex.colorSpace = T.SRGBColorSpace;
     tex.wrapS = tex.wrapT = T.RepeatWrapping;
@@ -303,21 +346,29 @@ async function landscape(world, points) {
     return o.material;
   }
   const heights = new Int16Array(buffer);
-  if (heights.length !== 888 * 555) throw Error("Falta relieve");
+  const [west, north, width, height, nx, ny, stride, step] = fr
+    ? [-0.46, 43, 0.1, 0.21, 512, 1024, 1, 4]
+    : [-5.96, 43.26, 0.08, 0.05, 888, 555, 2, 2];
+  if (heights.length !== nx * ny || data.rows.length !== points.length)
+    throw Error("Datos incompletos");
   const positions = [],
     uv = [],
-    faces = [];
-  for (let j = 0; j < 555; j += 2)
-    for (let i = 0; i < 888; i += 2) {
-      const p = project(
-        -5.96 + ((2 * i + 0.5) * 0.08) / 1776,
-        43.26 - ((2 * j + 0.5) * 0.05) / 1110,
-        heights[j * 888 + i] / 10,
+    faces = [],
+    cols = nx / stride;
+  for (let j = 0; j < ny; j += stride)
+    for (let i = 0; i < nx; i += stride) {
+      const u = (i + 0.5 / step) / nx,
+        v = (j + 0.5 / step) / ny,
+        k = positions.length / 3;
+      positions.push(
+        ...project(
+          west + width * u,
+          north - height * v,
+          heights[j * nx + i] / 10,
+        ),
       );
-      const k = positions.length / 3;
-      positions.push(...p);
-      uv.push((2 * i + 0.5) / 1776, 1 - (2 * j + 0.5) / 1110);
-      if (j && i) faces.push(k - 445, k - 1, k, k - 445, k, k - 444);
+      uv.push(u, 1 - v);
+      if (j && i) faces.push(k - cols - 1, k - 1, k, k - cols - 1, k, k - cols);
     }
   const slopes = surface(positions, uv, faces, { map: ortho });
   // The orthophoto resolves pastures and woodland at landscape scale.
@@ -352,45 +403,81 @@ async function landscape(world, points) {
       );
   };
   const ground = (p) => {
-    const col = Math.round(
-      ((p.x / 81200 + points[0][0] + 5.96) * 22200 - 0.5) / 2,
+    const x =
+        (((p.x / 81200 + points[0][0] - west) * nx) / width - 0.5 / step) /
+        stride,
+      y =
+        (((north + p.z / 111100 - points[0][1]) * ny) / height - 0.5 / step) /
+        stride;
+    const i = Math.floor(x),
+      j = Math.floor(y),
+      a = x - i,
+      b = y - j,
+      k = (j * nx + i) * stride;
+    return (
+      (heights[k] * (1 - Math.max(a, b)) +
+        heights[k + stride] * Math.max(a - b, 0) +
+        heights[k + nx * stride] * Math.max(b - a, 0) +
+        heights[k + (nx + 1) * stride] * Math.min(a, b)) /
+      10
     );
-    const row = Math.round(
-      ((43.26 + p.z / 111100 - points[0][1]) * 22200 - 0.5) / 2,
-    );
-    return heights[row * 888 + col] / 10;
   };
-  // Extend the skyline beyond the high-resolution DEM. Sink the inner
-  // edge where it overlaps, to prevent the distant mesh covering the road.
   const outer = new Int16Array(ridges),
     far = [],
     farUV = [],
-    triangles = [];
-  for (let j = 0; j < 185; j++)
-    for (let i = 0; i < 296; i++) {
-      const k = j * 296 + i;
-      const lon = -6.12 + ((6 * i + 0.5) * 0.4) / 1776,
-        lat = 43.36 - ((6 * j + 0.5) * 0.25) / 1110;
+    triangles = [],
+    count = fr ? 360 : 296;
+  for (let j = 0; j < (fr ? 400 : 185); j++)
+    for (let i = 0; i < count; i++) {
+      const k = j * count + i,
+        lon = fr
+          ? -0.61 + (0.4 * i) / 359
+          : -6.12 + ((6 * i + 0.5) * 0.4) / 1776,
+        lat = fr
+          ? 43.09 - (0.4 * j) / 399
+          : 43.36 - ((6 * j + 0.5) * 0.25) / 1110;
       const inside = Math.min(
-        (lon + 5.96) * 81200,
-        (-5.88 - lon) * 81200,
-        (lat - 43.21) * 111100,
-        (43.26 - lat) * 111100,
+        (lon - west) * 81200,
+        (west + width - lon) * 81200,
+        (lat - north + height) * 111100,
+        (north - lat) * 111100,
       );
-      const p = project(
-        lon,
-        lat,
-        outer[k] - Math.min(500, Math.max(0, inside) * 0.65) - 20,
+      far.push(
+        ...project(
+          lon,
+          lat,
+          outer[k] - Math.min(500, Math.max(0, inside) * 0.65) - 20,
+        ),
       );
-      far.push(...p);
       farUV.push(i / 6, j / 6);
       if (i && j && inside < 520)
-        triangles.push(k - 297, k - 1, k, k - 297, k, k - 296);
+        triangles.push(k - count - 1, k - 1, k, k - count - 1, k, k - count);
     }
   surface(far, farUV, triangles, { map: grass, color: 0x688775 });
-  const updateScenery = roadside(world, route, at, forward, ground, rock);
+  const half = (d) => {
+    const f = T.MathUtils.clamp(d / 5, 0, route.length - 1),
+      i = Math.floor(f);
+    return (
+      T.MathUtils.lerp(
+        data.rows[i][0],
+        data.rows[Math.min(i + 1, route.length - 1)][0],
+        f - i,
+      ) / 200
+    );
+  };
+  const updateScenery = roadside(
+    world,
+    route,
+    at,
+    forward,
+    rock,
+    data,
+    half,
+    fr,
+  );
   // Extend and taper the verge into the sampled terrain.
   for (const [a, b, map, color, height] of [
+    ...(fr ? [[-0.06, 0.06, null, 0xeee9d9, 0.022]] : []),
     [-10, -3, grass, 0xb7d79a, 0],
     [-3, -2.85, rock, 0xb7ac94, 0],
     [2.85, 3, rock, 0xb7ac94, 0],
@@ -406,11 +493,22 @@ async function landscape(world, points) {
       const right = forward(d).cross(up).normalize(),
         k = pos.length / 3;
       for (const x of [a, b]) {
-        const p = at(d).addScaledVector(right, x);
-        pos.push(p.x, p.y + height - (Math.abs(x) > 4 ? 2.4 : 0), p.z);
+        const p = at(d).addScaledVector(
+          right,
+          Math.abs(x) < 1 ? x : x + Math.sign(x) * (half(d) - 2.85),
+        );
+        const row =
+          data.rows[
+            T.MathUtils.clamp(Math.floor(d / 5), 0, data.rows.length - 1)
+          ];
+        const slope = row[12]
+          ? 0
+          : T.MathUtils.clamp(row[x < 0 ? 2 : 7] / 26, -2.4, 4);
+        pos.push(p.x, p.y + height + (Math.abs(x) > 4 ? slope : 0), p.z);
         uv.push(x / 5, d / 5);
       }
-      if (k) tri.push(k - 2, k - 1, k, k - 1, k + 1, k);
+      if (k && (Math.abs(a) > 1 || d % 12 < 4))
+        tri.push(k - 2, k - 1, k, k - 1, k + 1, k);
     }
     surface(pos, uv, tri, {
       map,
@@ -439,74 +537,74 @@ async function landscape(world, points) {
     mesh.receiveShadow = true;
     world.add(mesh);
   }
-  const trunks = [],
-    leaves = [],
-    markers = [],
-    reflectors = [];
-  for (let d = 0; d < route.length * 5; d += 5) {
-    const side = forward(d).cross(up).normalize();
-    for (const s of [-1, 1]) {
-      const seed = d + s,
-        p = at(d);
-      if (d % 55 === 0) {
-        const post = p.clone().addScaledVector(side, s * 3.14);
-        markers.push([
-          post.clone().add(V(0, 0.39, 0)),
-          0.11,
-          1,
-          0.11,
-          0xeee9da,
-        ]);
-        reflectors.push([post.add(V(0, 0.73, 0)), 0.12, 0.18, 0.12, 0x1e2926]);
-      }
-      if (rand(seed) > (p.y > 1150 ? 0.09 : 0.45 + 0.32 * Math.sin(d / 52 + s)))
-        continue;
-      const root = p
-        .addScaledVector(side, s * (5.4 + rand(seed + 2) * 3.8))
-        .addScaledVector(forward(d), rand(seed + 18) * 3);
-      root.y -= 2.05;
-      if (route.some((q) => q.distanceToSquared(root) < 18)) continue;
-      const size = p.y > 1150 ? 2 : 4 + rand(seed + 5) * 8;
-      trunks.push([
-        root.clone().add(V(0, size * 0.35, 0)),
-        0.19,
-        size * 0.8,
-        0.19,
-        0x49392b,
-      ]);
-      for (let i = 0; i < 6; i++) {
-        const r = size * (0.52 + rand(seed + i) * 0.26);
-        leaves.push([
-          root
-            .clone()
-            .add(
-              V(
-                Math.cos(i * 4) * size * 0.19,
-                size * (0.59 + 0.44 * rand(seed + i)),
-                Math.sin(i * 4) * size * 0.19,
-              ),
-            ),
-          r,
-          r * 1.25,
-          r,
-          [0x739350, 0xa2b961, 0xb9c568, 0x719444][
-            Math.floor(rand(seed + i) * 4)
-          ],
-        ]);
+  const trunkGeometry = new T.CylinderGeometry(0.6, 1, 1, 7),
+    crownGeometry = new T.PlaneGeometry(),
+    foliage = canopy();
+  for (let start = 0; start < route.length * 5; start += 400) {
+    const trunks = [],
+      leaves = [];
+    for (let d = start; d < Math.min(start + 400, route.length * 5); d += 5) {
+      const side = forward(d).cross(up).normalize();
+      for (const s of [-1, 1]) {
+        const seed = d + s,
+          p = at(d);
+        const row = data.rows[d / 5];
+        if (row[1] < 0) continue;
+        for (let layer = 0; layer < 3; layer++) {
+          const size = row[(s < 0 ? 4 : 9) + layer];
+          if (!size || (layer > 0 && d % 10)) continue;
+          const root = p.clone().addScaledVector(side, s * [8, 17, 29][layer]);
+          root.y =
+            layer === 0
+              ? p.y +
+                (row[12]
+                  ? 0
+                  : T.MathUtils.clamp(row[s < 0 ? 2 : 7] / 26, -2.4, 4) *
+                    0.68) -
+                0.5
+              : ground(root) - 0.6;
+          trunks.push([
+            root.clone().add(V(0, size * 0.35, 0)),
+            0.19,
+            size * 0.8,
+            0.19,
+            0x49392b,
+          ]);
+          for (let i = 0; i < 3; i++) {
+            const r = size * (0.52 + rand(seed + i) * 0.26);
+            leaves.push([
+              root
+                .clone()
+                .add(
+                  V(
+                    Math.cos(i * 4) * size * 0.19,
+                    size * (0.59 + 0.44 * rand(seed + i)),
+                    Math.sin(i * 4) * size * 0.19,
+                  ),
+                ),
+              r,
+              r * 1.25,
+              r,
+              [0x739350, 0xa2b961, 0xb9c568, 0x719444][
+                Math.floor(rand(seed + i) * 4)
+              ],
+            ]);
+          }
+        }
       }
     }
+    if (!trunks.length) continue;
+    batch(trunkGeometry, trunks);
+    batch(crownGeometry, leaves, {
+      map: foliage,
+      alphaTest: 0.42,
+      side: T.DoubleSide,
+    });
   }
-  batch(new T.CylinderGeometry(0.6, 1, 1, 7), trunks);
-  batch(new T.PlaneGeometry(), leaves, {
-    map: canopy(),
-    alphaTest: 0.42,
-    side: T.DoubleSide,
-  });
-  batch(new T.BoxGeometry(), markers);
-  batch(new T.BoxGeometry(), reflectors);
-  return { at, forward, updateScenery };
+  landmarks(world, data, project, at, forward, half, fr);
+  return { at, forward, updateScenery, half, rows: data.rows };
 }
-export async function scene(host, points, video) {
+export async function scene(host, points, video, fr = false, weather) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
   renderer.shadowMap.enabled = true;
@@ -558,7 +656,7 @@ export async function scene(host, points, video) {
       group.add(shadow);
     }
   }
-  const route = video ? null : await landscape(world, points);
+  const route = video ? null : await landscape(world, points, fr);
   if (video) {
     const plane = new T.Mesh(
       new T.PlaneGeometry(16, 16),
@@ -584,7 +682,7 @@ export async function scene(host, points, video) {
     let look = dir;
     if (route) {
       const right = dir.clone().cross(up).normalize();
-      group.position.addScaledVector(right, 0.68);
+      group.position.addScaledVector(right, route.half(m) * 0.48);
       p.copy(group.position);
       look = route
         .at(m + 6)
@@ -611,7 +709,19 @@ export async function scene(host, points, video) {
     }
     animate(phase, m, dir.y);
     sun.target.position.copy(p);
-    sun.position.copy(p).add(V(-18, 26, -9));
+    const evening = weather?.value === "evening",
+      mist = weather?.value === "mist";
+    sun.position
+      .copy(p)
+      .add(video ? V(-18, 26, -9) : evening ? V(-26, 15, 12) : V(24, 30, 11));
+    if (route) {
+      const covered =
+        route.rows[Math.min(route.rows.length - 1, Math.floor(m / 5))][1] < 0;
+      sun.intensity = covered ? 0.25 : mist ? 0.7 : evening ? 1.95 : 2.25;
+      sun.color.set(evening ? 0xffbe83 : 0xffedcd);
+      world.fog.density = mist ? 0.004 : evening ? 0.00042 : 0.00029;
+      world.backgroundIntensity = mist ? 0.74 : evening ? 0.68 : 1;
+    }
     camera.position
       .copy(p)
       .addScaledVector(look, video ? -6.5 : -5.15)
@@ -624,4 +734,132 @@ export async function scene(host, points, video) {
     );
     renderer.render(world, camera);
   };
+}
+
+// Batch facades, roofs and windows using the mapped footprint of each building.
+function landmarks(world, data, project, at, forward, half, fr) {
+  const vertices = [],
+    colors = [];
+  function triangle(a, b, c, color) {
+    vertices.push(...a, ...b, ...c);
+    const rgb = new T.Color(color);
+    colors.push(...rgb, ...rgb, ...rgb);
+  }
+  function quad(a, b, c, d, color) {
+    triangle(a, b, c, color);
+    triangle(a, c, d, color);
+  }
+  for (const [h, base, ring] of data.buildings) {
+    const eaves = ring.map(([x, y]) => project(x, y, base + h));
+    const apex = eaves
+      .reduce((p, q) => p.add(q), V())
+      .divideScalar(eaves.length)
+      .add(V(0, 2, 0));
+    const plaster = [0xd9ccb4, 0xe6dfcf, 0xbfb5a4, 0xeed4b7][
+      Math.floor(rand(base + h) * 4)
+    ];
+    eaves.forEach((a, i) => {
+      const b = eaves[(i + 1) % eaves.length],
+        down = V(0, -h - 8, 0);
+      quad(a, b, b.clone().add(down), a.clone().add(down), plaster);
+      triangle(a, b, apex, fr ? 0x454a52 : 0x934730);
+      const edge = b.clone().sub(a),
+        len = edge.length();
+      const n = edge.clone().cross(up).normalize().multiplyScalar(0.04);
+      for (let x = 1.6; x < len - 0.6; x += 3.2)
+        for (let y = 1; y < h - 0.8; y += 3) {
+          const start = a
+            .clone()
+            .addScaledVector(edge, (x - 0.5) / len)
+            .add(V(0, -y, 0));
+          for (const side of [-1, 1]) {
+            const p = start.clone().addScaledVector(n, side),
+              q = p.clone().addScaledVector(edge, 1 / len);
+            quad(
+              p,
+              q,
+              q.clone().add(V(0, -1.35, 0)),
+              p.clone().add(V(0, -1.35, 0)),
+              0x33414a,
+            );
+          }
+        }
+    });
+  }
+  for (const [height, ring] of data.water) {
+    const p = ring.map(([x, y]) => project(x, y, height + 0.35));
+    for (const [a, b, c] of T.ShapeUtils.triangulateShape(
+      p.map((v) => new T.Vector2(v.x, v.z)),
+      [],
+    ))
+      triangle(p[a], p[b], p[c], 0x367f86);
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  const mesh = new T.Mesh(
+    geometry,
+    new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide }),
+  );
+  mesh.castShadow = mesh.receiveShadow = true;
+  world.add(mesh);
+  for (const [d, label] of data.signs) {
+    const dir = forward(d),
+      right = dir.clone().cross(up).normalize();
+    if (label === "grid") {
+      for (let i = 0; i < 12; i++) {
+        const bar = new T.Mesh(
+          new T.BoxGeometry(half(d) * 2, 0.024, 0.085),
+          new T.MeshStandardMaterial({ color: 0x393e40 }),
+        );
+        bar.position.copy(at(d + i * 0.13)).y += 0.02;
+        bar.lookAt(at(d + i * 0.13 + 1));
+        world.add(bar);
+      }
+      continue;
+    }
+    const p = at(d).addScaledVector(right, half(d) + 0.55);
+    const pole = new T.Mesh(
+      new T.CylinderGeometry(0.04, 0.04, 2, 6),
+      new T.MeshStandardMaterial({ color: 0x888888 }),
+    );
+    pole.position.copy(p).y += 0.8;
+    const canvas = document.createElement("canvas"),
+      town = label === "Gabas";
+    canvas.width = town ? 512 : 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.strokeStyle = "#bf2424";
+    ctx.lineWidth = 19;
+    ctx.beginPath();
+    if (town) ctx.rect(12, 12, 488, 232);
+    else if (label === "!") {
+      ctx.moveTo(128, 18);
+      ctx.lineTo(239, 234);
+      ctx.lineTo(17, 234);
+      ctx.closePath();
+    } else ctx.arc(128, 128, 115, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#191919";
+    ctx.font = "bold 130px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      label.toUpperCase(),
+      canvas.width / 2,
+      label === "!" ? 208 : 174,
+      456,
+    );
+    const map = new T.CanvasTexture(canvas);
+    map.colorSpace = T.SRGBColorSpace;
+    const face = new T.Mesh(
+      new T.PlaneGeometry(town ? 1.7 : 0.85, 0.85),
+      new T.MeshStandardMaterial({ map, alphaTest: 0.5 }),
+    );
+    face.position.copy(p).y += 1.8;
+    face.lookAt(face.position.clone().sub(dir));
+    world.add(pole, face);
+  }
 }

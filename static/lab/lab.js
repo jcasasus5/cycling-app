@@ -3,6 +3,8 @@ import { FtmsTrainer } from "../ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
 let mode = new URLSearchParams(location.search).get("mode") || "alpine";
+const portalet = mode === "portalet",
+  alpine = portalet || mode === "alpine";
 const grimone = mode === "grimone";
 let sample = mode === "video" || grimone;
 const videoMode = sample || mode === "local";
@@ -57,7 +59,7 @@ function playVideo() {
 document
   .querySelector(
     'nav a[href="?mode=' +
-      (videoMode ? "grimone" : mode === "alpine" ? "alpine" : "original") +
+      (videoMode ? "grimone" : alpine ? mode : "original") +
       '"]',
   )
   .setAttribute("aria-current", "page");
@@ -94,7 +96,15 @@ const road = sample
   : null;
 if (sample && !road)
   $("fallback").textContent = "Sin trayectoria. Vista en primera persona.";
-let points = await fetch(sample ? route + ".json" : "angliru.json")
+$("weather").hidden = !alpine;
+if (portalet) {
+  document.title = "Portalet · Climber Lab";
+  document.querySelector("h1").textContent = "Portalet";
+  document.querySelector(".title small").textContent = "FRANCIA / LARUNS";
+}
+let points = await fetch(
+  sample ? route + ".json" : portalet ? "portalet.json" : "angliru.json",
+)
   .then((r) => r.json())
   .catch(() => null);
 if (!points?.length) {
@@ -110,6 +120,22 @@ function configure() {
   );
   $("peak").dataset.m = peak * 5;
   $("seek").max = end;
+  if (portalet) {
+    const buttons = document.querySelectorAll("[data-m]");
+    [
+      ["Laruns", 0],
+      ["Gabas", 13930],
+      ["Fabrèges", 18200],
+      ["Galerías", 24325],
+      ["Frontera", end - 320],
+    ].forEach(([label, m], i) => {
+      const button =
+        buttons[i] ||
+        buttons[3].parentNode.appendChild(document.createElement("button"));
+      button.textContent = label;
+      button.dataset.m = m;
+    });
+  }
   if (sample) {
     document.title = title + " · Climber Lab";
     const buttons = document.querySelectorAll("[data-m]");
@@ -359,6 +385,7 @@ function profile() {
   ctx.fillRect((m / end) * (w - 5), 0, 5, h);
 }
 let painted = -1;
+$("weather").onchange = () => (painted = -1);
 film.onloadedmetadata = () => {
   if (!usingProfile && $("fallback").textContent.startsWith("No se pudo"))
     $("fallback").textContent = "";
@@ -493,7 +520,7 @@ async function renderScene() {
   const version = ++sceneVersion;
   draw = null;
   const host = $("sky");
-  host.classList.toggle("preparing", mode === "alpine");
+  host.classList.toggle("preparing", alpine);
   for (const canvas of host.querySelectorAll("canvas")) {
     canvas
       .getContext("webgl2")
@@ -503,12 +530,18 @@ async function renderScene() {
   }
   try {
     if (sample && !road && !usingProfile) return;
-    const original = usingProfile || (!videoMode && mode !== "alpine");
+    const original = usingProfile || (!videoMode && !alpine);
     const module = original
       ? await import("./scene.js")
-      : await import("./alpine.js?v=2");
+      : await import("./alpine.js?v=3");
     if (version !== sceneVersion) return;
-    const render = await module.scene(host, points, videoMode && !usingProfile);
+    const render = await module.scene(
+      host,
+      points,
+      videoMode && !usingProfile,
+      portalet,
+      $("weather"),
+    );
     if (version !== sceneVersion) return;
     draw = render;
     painted = -1;

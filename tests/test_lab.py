@@ -108,3 +108,24 @@ def test_angliru_mountain_assets():
         response = client.get(base + name)
         assert response.headers["content-type"] == "image/jpeg"
         assert response.content.startswith(b"\xff\xd8")
+
+
+def test_portalet_and_mapped_scenery():
+    client = TestClient(app)
+    base = "/static/lab/"
+    points = client.get(base + "portalet.json").json()
+    assert len(points) == 5925
+    assert 518 < points[0][2] < 526 and 1790 < points[-1][2] < 1797
+    assert 1290 < sum(max(0, b[2]-a[2]) for a, b in zip(points, points[1:])) < 1320
+    assert all(-.46 < x < -.36 and 42.79 < y < 43 and -7 < grade < 12
+               for x, y, _, grade in points)
+    assert len(client.get(base + "assets/portalet-terrain.bin").content) == 512*1024*2
+    assert len(client.get(base + "assets/portalet-ridges.bin").content) == 360*400*2
+    for route, count in (("angliru", 2457), ("portalet", len(points))):
+        scene = client.get(base + route + "-scene.json").json()
+        rows = scene["rows"]
+        assert len(rows) == count and scene["buildings"]
+        assert all(len(row) == 13 and 350 <= row[0] <= 700 for row in rows)
+        if route == "portalet":
+            assert rows[405][1] == -1 and rows[4872][1] == -2
+            assert scene["water"] and [13965, "Gabas"] in scene["signs"]
