@@ -126,12 +126,12 @@ h1 {
   margin: 8px 0;
 }
 canvas,
-input {
+input[type="range"] {
   width: 100%;
   height: 100%;
   display: block;
 }
-input {
+input[type="range"] {
   position: absolute;
   inset: 0;
   opacity: 0;
@@ -223,4 +223,48 @@ summary {
   #stage {
     height: 43vh;
   }
+}
+nav,
+#source:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  flex-wrap: wrap;
+}
+nav a,
+#upload {
+  cursor: pointer;
+  background: white;
+  text-align: center;
+  padding: 11px 6px;
+  border-radius: 12px;
+  color: #245445;
+  font-size: clamp(12px, 2vw, 15px);
+  font-weight: 650;
+  text-decoration: none;
+}
+nav a {
+  flex: 1;
+}
+nav a[aria-current] {
+  background: #123e37;
+  color: white;
+}
+nav[inert] {
+  opacity: 0.6;
+}
+#source {
+  font-size: 13px;
+  justify-content: space-between;
+}
+#film {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  position: absolute;
+  inset: 0;
+}
+[hidden] {
+  display: none !important;
 }

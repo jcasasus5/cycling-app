@@ -1,30 +1,113 @@
 import { FtmsTrainer } from "../ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
-const points = await fetch("angliru.json")
+let mode = new URLSearchParams(location.search).get("mode") || "original";
+const videoMode = mode === "video" || mode === "local";
+let sample = mode === "video";
+const film = $("film");
+document
+  .querySelector(
+    'nav a[href="?mode=' +
+      (videoMode ? "video" : mode === "alpine" ? "alpine" : "original") +
+      '"]',
+  )
+  .setAttribute("aria-current", "page");
+$("source").hidden = !videoMode;
+film.hidden = !videoMode;
+if (sample) {
+  film.src = "assets/valdrome.mp4";
+  document.querySelector("h1").textContent = "Valdrôme";
+  document.querySelector(".title small").textContent = "FRANCIA / COL DU FAYS";
+  $("pace").value = "12";
+}
+if (mode === "local") {
+  $("caption").textContent =
+    "Angliru · Vídeo local completo · Sincronización lineal aproximada";
+}
+let points = await fetch(sample ? "valdrome.json" : "angliru.json")
   .then((r) => r.json())
   .catch(() => null);
 if (!points?.length) {
   status("No se pudo cargar el puerto. Recarga la página.");
   throw Error("Falta Angliru");
 }
-const end = (points.length - 1) * 5;
-const peak = points.reduce(
-  (best, p, i) => (p[3] > points[best][3] ? i : best),
-  0,
-);
-$("peak").dataset.m = peak * 5;
-$("seek").max = end;
-$("summary").textContent =
-  (end / 1000).toFixed(2) +
-  " km · +" +
-  Math.round(
-    points.reduce(
-      (sum, p, i) => sum + Math.max(0, p[2] - points[Math.max(0, i - 1)][2]),
-      0,
-    ),
-  ) +
-  " m";
+let end = (points.length - 1) * 5;
+function configure() {
+  end = (points.length - 1) * 5;
+  const peak = points.reduce(
+    (best, p, i) => (p[3] > points[best][3] ? i : best),
+    0,
+  );
+  $("peak").dataset.m = peak * 5;
+  $("seek").max = end;
+  if (sample) {
+    document.title = "Valdrôme · Climber Lab";
+    const buttons = document.querySelectorAll("[data-m]");
+    buttons[0].textContent = "Salida";
+    buttons[1].textContent = "Mitad";
+    buttons[1].dataset.m = Math.round(end / 10) * 5;
+    buttons[3].dataset.m = end - 30;
+  }
+  low = Math.min(...points.map((p) => p[2]));
+  span = Math.max(...points.map((p) => p[2])) - low;
+  $("file").onchange = () => {
+    const file = $("file").files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    // Change the dataset only while disconnected, retaining the selected Blob in memory.
+    if (sample) {
+      switchLocal(url);
+    } else {
+      URL.revokeObjectURL(film.src);
+      film.src = url;
+      controls();
+    }
+  };
+
+  $("summary").textContent =
+    (sample ? end + " m" : (end / 1000).toFixed(2) + " km") +
+    " · +" +
+    Math.round(
+      points.reduce(
+        (sum, p, i) => sum + Math.max(0, p[2] - points[Math.max(0, i - 1)][2]),
+        0,
+      ),
+    ) +
+    " m";
+}
+let low, span;
+configure();
+async function switchLocal(url) {
+  busy = true;
+  controls();
+  try {
+    const r = await fetch("angliru.json");
+    if (!r.ok) throw Error("No se pudo cargar el Angliru");
+    points = await r.json();
+    sample = false;
+    mode = "local";
+    document.title = "Angliru · Climber Lab";
+    m = 0;
+    painted = -1;
+    configure();
+    const buttons = document.querySelectorAll("[data-m]");
+    buttons[0].textContent = "La Vega";
+    buttons[1].textContent = "Tramo duro";
+    buttons[1].dataset.m = 5800;
+    buttons[3].dataset.m = 11900;
+    document.querySelector("h1").textContent = "Angliru";
+    document.querySelector(".title small").textContent = "ASTURIAS / LA VEGA";
+    $("caption").textContent =
+      "Angliru · Vídeo local · Sincronización lineal aproximada";
+    film.src = url;
+  } catch (e) {
+    URL.revokeObjectURL(url);
+    status(e.message);
+  } finally {
+    busy = false;
+    controls();
+  }
+}
 let m = 0,
   running = false,
   busy = false,
@@ -49,7 +132,10 @@ const bike = new FtmsTrainer({
   },
 });
 function controls() {
-  $("play").disabled = busy;
+  $("play").disabled =
+    busy || (videoMode && (!Number.isFinite(film.duration) || !!film.error));
+  document.querySelector("nav").inert = running || busy || bike.connected;
+  $("upload").hidden = running || busy || bike.connected;
   $("play").textContent = running
     ? "Pausar"
     : m >= end
@@ -77,6 +163,7 @@ function command(fn) {
 }
 async function stop(message) {
   running = false;
+  film.pause();
   busy = true;
   controls();
   try {
@@ -177,7 +264,7 @@ function profile() {
             : "#55ac86";
     ctx.fillRect(
       ((i * 5) / end) * w,
-      h - 12 - ((z - 340) / 1250) * (h - 18),
+      h - 12 - ((z - low) / span) * (h - 18),
       Math.ceil((w * 5) / end),
       h,
     );
@@ -186,6 +273,40 @@ function profile() {
   ctx.fillRect((m / end) * (w - 5), 0, 5, h);
 }
 let painted = -1;
+film.onloadedmetadata = () => {
+  if ($("fallback").textContent.startsWith("No se pudo abrir"))
+    $("fallback").textContent = "";
+  controls();
+  painted = -1;
+};
+film.onerror = () => {
+  if (running) stop("Error de vídeo");
+  $("fallback").textContent =
+    "No se pudo abrir el vídeo. Prueba con MP4 H.264.";
+  controls();
+};
+function syncFilm(speed) {
+  if (!Number.isFinite(film.duration)) return;
+  const i = Math.min(points.length - 2, Math.floor(m / 5));
+  const seconds = sample
+    ? (points[i + 1][4] - points[i][4]) / 5
+    : film.duration / end;
+  const target = sample ? points[i][4] + (m - i * 5) * seconds : m * seconds;
+  const drift = target - film.currentTime;
+  const rate = (speed * seconds) / 3.6;
+  if (!running || rate < 0.25 || rate > 4) {
+    film.pause();
+    if (!film.seeking && Math.abs(drift) > 0.08) film.currentTime = target;
+  } else {
+    if (!film.seeking && Math.abs(drift) > 0.65) film.currentTime = target;
+    film.playbackRate = Math.max(0.25, Math.min(4, rate + drift * 0.25));
+    if (film.paused)
+      film.play().catch((e) => {
+        if (e.name !== "AbortError" && running)
+          stop("El navegador bloqueó el vídeo");
+      });
+  }
+}
 function frame(now) {
   const dt = Math.min(1, Math.max(0, (now - last) / 1000));
   last = now;
@@ -205,6 +326,7 @@ function frame(now) {
       : 82
     : 0;
   m = Math.min(end, m + (speed * dt) / 3.6);
+  if (videoMode) syncFilm(speed);
   phase += (dt * rpm * Math.PI) / 30;
   if (m >= end && running) stop("¡Has llegado a la meta!");
   if (painted !== m) {
@@ -218,10 +340,12 @@ function frame(now) {
   $("rpm").textContent = Math.round(rpm);
   $("watts").textContent = running && live ? (data.power_w ?? "—") : "—";
   if (draw && (running || painted !== m)) {
-    try { draw(m, phase); }
-    catch (error) {
+    try {
+      draw(m, phase);
+    } catch (error) {
       draw = null;
-      $("fallback").textContent = "Vista 3D no disponible. El perfil sigue activo.";
+      $("fallback").textContent =
+        "Vista 3D no disponible. El perfil sigue activo.";
       console.warn(error);
     }
   }
@@ -233,7 +357,10 @@ ready();
 requestAnimationFrame(frame);
 new ResizeObserver(() => (painted = -1)).observe(chart);
 try {
-  draw = (await import("./scene.js")).scene($("sky"), points);
+  draw =
+    mode === "alpine" || videoMode
+      ? await (await import("./alpine.js")).scene($("sky"), points, videoMode)
+      : (await import("./scene.js")).scene($("sky"), points);
   painted = -1;
 } catch (e) {
   $("fallback").textContent = "Vista 3D no disponible. El perfil sigue activo.";

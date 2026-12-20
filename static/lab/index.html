@@ -11,7 +11,33 @@
     ><span>Prueba pública</span>
   </header>
   <main>
+    <nav aria-label="Experimentos">
+      <a href="?mode=original">Original</a
+      ><a href="?mode=alpine">A · Angliru 3D</a
+      ><a href="?mode=video">B · Vídeo real</a>
+    </nav>
+    <div id="source" hidden>
+      <span id="caption"
+        >Valdrôme · 265 m con GPS ·
+        <a
+          href="https://cycling.vangestel.online/indoor/videos/france/valdrome-2/"
+          >Fred Van Gestel</a
+        >
+        · Extracto adaptado
+        <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/"
+          >CC BY-NC-SA 4.0</a
+        ></span
+      >
+      <label id="upload"
+        >Angliru · Usar mi vídeo<input
+          id="file"
+          type="file"
+          accept="video/*"
+          hidden
+      /></label>
+    </div>
     <section id="stage">
+      <video muted playsinline preload="auto" hidden id="film"></video>
       <div id="sky"></div>
       <div class="title">
         <small>ASTURIAS &nbsp; / &nbsp; LA VEGA</small>
@@ -66,6 +92,13 @@
         por Bluetooth. En modo rodillo, la velocidad marca el avance y la
         resistencia simula la mitad de la pendiente, entre 0 y 8 %. Pausa para
         cambiar de tramo. No se guarda actividad.
+      </p>
+      <p>
+        En A el relieve procede del IGN. Texturas y cielo de
+        <a href="https://polyhaven.com/">Poly Haven (CC0)</a>. En B el vídeo de
+        muestra usa su propio GPS. Para probar el Angliru selecciona una
+        grabación completa de La Vega a la meta. Se reproduce localmente, sin
+        subirla, con sincronización aproximada por duración y distancia.
       </p>
       <p>
         Carretera y pendientes estimadas cada 5 m con suavizado. El paisaje es

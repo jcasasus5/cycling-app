@@ -1,0 +1,172 @@
+import * as T from "./three/three.module.min.js";
+const v = (...p) => new T.Vector3(...p),
+  up = v(0, 1, 0);
+export function rider(parent) {
+  const bike = new T.Group();
+  parent.add(bike);
+  const carbon = 0x17212b,
+    skin = 0xc58b66,
+    shoe = 0xf0f0df,
+    orange = 0xf84c13;
+  function shape(group, geometry, color, pos) {
+    const o = new T.Mesh(
+      geometry,
+      new T.MeshStandardMaterial({ color, roughness: 0.65 }),
+    );
+    o.position.copy(pos);
+    o.castShadow = true;
+    group.add(o);
+    return o;
+  }
+  function oval(p, x, y, z, c) {
+    const o = shape(bike, new T.SphereGeometry(1, 24, 16), c, p);
+    o.scale.set(x, y, z);
+    return o;
+  }
+  function bone(a, b, r, c, tip = r) {
+    const o = shape(bike, new T.CylinderGeometry(tip, r, 1, 12), c, v());
+    function place(start, end) {
+      o.position.lerpVectors(start, end, 0.5);
+      o.scale.y = start.distanceTo(end);
+      o.quaternion.setFromUnitVectors(up, end.clone().sub(start).normalize());
+    }
+    if (a) place(a, b);
+    return place;
+  }
+  const wheels = [0.5, -0.51].map((z) => {
+    const w = new T.Group();
+    bike.add(w);
+    w.position.set(0, 0.338, z);
+    for (const [radius, tube, c] of [
+      [0.323, 0.015, carbon],
+      [0.3, 0.013, 0x394455],
+      [0.317, 0.003, 0xccaa77],
+    ]) {
+      shape(w, new T.TorusGeometry(radius, tube, 8, 64), c, v()).rotation.y =
+        Math.PI / 2;
+    }
+    for (let i = 0; i < 12; i++)
+      shape(
+        w,
+        new T.CylinderGeometry(0.0018, 0.0018, 0.59, 4),
+        0x63717b,
+        v(),
+      ).rotation.x = (i * Math.PI) / 12;
+    return w;
+  });
+  const hub = v(0, 0.3, 0.06),
+    seat = v(0, 0.98, 0.18),
+    bar = v(0, 0.93, -0.43);
+  for (const [a, b] of [
+    [seat, hub],
+    [bar, hub],
+    [seat, bar],
+  ])
+    bone(a, b, 0.024, 0x12665c);
+  oval(seat, 0.08, 0.028, 0.14, carbon);
+  bone(v(-0.21, 0.94, -0.46), v(0.21, 0.94, -0.46), 0.018, carbon);
+  for (const y of [0.27, 0.39])
+    bone(v(0.056, y, 0.05), v(0.056, 0.34, 0.5), 0.004, carbon);
+  shape(
+    bike,
+    new T.TorusGeometry(0.098, 0.009, 8, 32),
+    carbon,
+    v(0.05, 0.3, 0.06),
+  ).rotation.y = Math.PI / 2;
+  oval(v(0, 1.05, 0.14), 0.176, 0.126, 0.152, carbon);
+  // Cross sections follow the spine from waistband to shoulders.
+  const jersey = shape(
+    bike,
+    new T.LatheGeometry(
+      [
+        [0, -0.31],
+        [0.155, -0.29],
+        [0.16, -0.18],
+        [0.145, -0.1],
+        [0.18, 0.08],
+        [0.215, 0.17],
+        [0.196, 0.22],
+        [0.08, 0.27],
+        [0, 0.27],
+      ].map(([x, y]) => new T.Vector2(x, y)),
+      32,
+    ),
+    orange,
+    v(0, 1.29, -0.06),
+  );
+  jersey.scale.z = 0.72;
+  jersey.rotation.x = -0.83;
+  for (const y of [-0.2, 0.12]) {
+    const stripe = shape(
+      jersey,
+      new T.CylinderGeometry(
+        y < 0 ? 0.165 : 0.21,
+        y < 0 ? 0.166 : 0.2,
+        0.027,
+        32,
+        1,
+        true,
+      ),
+      y < 0 ? carbon : shoe,
+      v(0, y, 0),
+    );
+    stripe.material.side = T.DoubleSide;
+  }
+  bone(v(0, 1.43, -0.24), v(0, 1.55, -0.33), 0.077, skin);
+  oval(v(0, 1.56, -0.35), 0.098, 0.124, 0.116, skin);
+  oval(v(0, 1.62, -0.34), 0.123, 0.086, 0.164, carbon);
+  for (let i = -2; i <= 2; i++)
+    oval(
+      v(i * 0.043, 1.656 - i * i * 0.009, -0.34),
+      0.019,
+      0.067,
+      0.166 - i * i * 0.01,
+      shoe,
+    ).rotation.x = 0.12;
+  const legs = [-1, 1].map((s) => {
+    const axle = v(s * 0.055, 0.338, 0.5),
+      hand = v(0.21 * s, 0.95, -0.49),
+      elbow = v(0.25 * s, 1.16, -0.235);
+    bone(axle, hub, 0.012, carbon);
+    bone(axle, seat, 0.011, carbon);
+    bone(v(s * 0.036, 0.338, -0.51), bar, 0.017, carbon);
+    bone(hand, v(0.21 * s, 0.82, -0.44), 0.022, carbon);
+    bone(v(0.165 * s, 1.42, -0.19), elbow, 0.072, orange, 0.047);
+    oval(elbow, 0.05, 0.052, 0.05, skin);
+    bone(elbow, hand, 0.047, skin, 0.03);
+    oval(hand, 0.04, 0.05, 0.065, carbon);
+    const hip = v(s * 0.098, 1.04, 0.135),
+      thigh = bone(null, null, 0.091, carbon, 0.062),
+      kneeCap = oval(v(), 0.061, 0.071, 0.06, skin),
+      shin = bone(null, null, 0.051, skin, 0.03),
+      sock = bone(null, null, 0.039, shoe, 0.033),
+      foot = oval(v(), 0.05, 0.043, 0.125, shoe),
+      crank = bone(null, null, 0.016, carbon);
+    return (a) => {
+      const ankle = v(
+        s * 0.104,
+        0.407 + s * 0.17 * Math.cos(a),
+        0.06 - s * 0.17 * Math.sin(a),
+      );
+      const d = ankle.clone().sub(hip);
+      const knee = hip
+        .clone()
+        .lerp(ankle, 0.5)
+        .addScaledVector(
+          v(0, -d.z, d.y).normalize(),
+          Math.sqrt(Math.max(0, 0.425 ** 2 - d.lengthSq() / 4)),
+        );
+      thigh(hip, knee);
+      kneeCap.position.copy(knee);
+      shin(knee, ankle);
+      sock(knee.clone().lerp(ankle, 0.61), ankle);
+      foot.position.copy(ankle).add(v(0, -0.042, -0.026));
+      crank(v(s * 0.07, 0.3, 0.06), ankle.clone().add(v(0, -0.1, 0)));
+    };
+  });
+  return (phase, m) => {
+    bike.rotation.z = 0.018 * Math.sin(phase);
+    legs.forEach((move) => move(phase));
+    wheels.forEach((w) => (w.rotation.x = -m / 0.338));
+  };
+}
