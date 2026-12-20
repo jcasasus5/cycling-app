@@ -29,7 +29,7 @@ const state = {
   passwordRecovery: false,
   view: "routes",
   routes: [],
-  routes3D: location.hash === "#3d",
+  personalOpen: false,
   activities: [],
   settings: null,
   strava: null,
@@ -161,7 +161,6 @@ async function refresh() {
 function setView(view) {
   const previousView = state.view;
   if (view === "import") {
-    state.routes3D = false;
     if (location.hash === "#3d") history.replaceState(null, "", location.pathname + location.search);
     state.draft = emptyDraft();
     state.routeModalOpen = false;
@@ -182,6 +181,7 @@ async function navigateToView(view) {
   }
   await withLoading("Actualizando rutas...", async () => {
     state.routes = await api("/api/routes");
+    state.personalOpen = false;
     setView(view);
   });
 }
@@ -265,7 +265,7 @@ function renderAuth() {
         <div class="auth-heading">
           <span class="eyebrow">${recovering ? "Vuelve a tu cuenta" : signingUp ? "Empieza tu viaje" : "Bienvenido de nuevo"}</span>
           <h2>${recovering ? "Recuperar contraseña" : signingUp ? "Crear cuenta" : "Iniciar sesión"}</h2>
-          <p>${recovering ? "Te enviaremos un enlace para elegir una nueva contraseña." : signingUp ? "Tus actividades, ajustes y clave de OpenAI serán privados. Tú decides qué rutas compartir." : "Accede a tus rutas y entrenamientos."}</p>
+          <p>${recovering ? "Te enviaremos un enlace para elegir una nueva contraseña." : signingUp ? "Tus rutas, actividades, ajustes y clave de OpenAI serán privados." : "Accede a tus rutas y entrenamientos."}</p>
         </div>
         <form data-auth-form>
           <label>Correo electrónico<input type="email" name="email" autocomplete="email" placeholder="tu@email.com" required /></label>
@@ -490,50 +490,25 @@ function renderClimbCatalog(guest) {
 
 function renderRoutes() {
   const ownRoutes = state.routes.filter(route => route.is_owner && !climbFor(route));
-  const publicRoutes = state.routes.filter((route) => !route.is_owner && route.is_public);
   return `
     <section class="page-section routes-page">
-      <nav class="route-tabs" aria-label="Tipo de recorrido">
-        <button data-library="classic" aria-pressed="${!state.routes3D}">Mis rutas</button>
-        <button data-library="3d" aria-pressed="${state.routes3D}">3D</button>
-      </nav>
-      ${state.routes3D ? `
+      <details class="personal-routes" ${state.personalOpen ? "open" : ""}>
+        <summary>Mis rutas <span class="route-count">${ownRoutes.length}</span></summary>
+        <div class="personal-actions">
+          <span>Solo tú puedes ver y editar estas rutas.</span>
+          <button class="primary" data-view-action="import">+ Crear ruta</button>
+        </div>
+        ${ownRoutes.length ? `<div class="grid-list">${ownRoutes.map(renderRouteCard).join("")}</div>` : ""}
+      </details>
       ${renderClimbCatalog(false)}
       <a class="lab-more" href="/static/lab/index.html">Más experimentos en Climber Lab ↗</a>
-      ` : `
-      <header class="page-header page-hero routes-hero">
-        <div class="hero-copy">
-          <span class="eyebrow">Tu próxima aventura</span>
-          <h2>Rutas para llegar<br />más lejos.</h2>
-          <p>Crea recorridos a tu medida, encuentra nuevas subidas y entrena cada detalle desde casa.</p>
-          <div class="hero-tags" aria-label="Funciones"><span>Explora</span><span>Entrena</span><span>Comparte</span></div>
-        </div>
-        <button class="primary hero-action" data-view-action="import"><span aria-hidden="true">+</span> Crear nueva ruta</button>
-      </header>
-      <section class="route-section own-routes" aria-labelledby="own-routes-title">
-        <header class="section-header">
-          <span class="section-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
-          <div><span class="section-kicker">Tu biblioteca</span><h3 id="own-routes-title">Tus rutas <span class="route-count">${ownRoutes.length}</span></h3><p>Solo tú puedes editarlas o eliminarlas. Elige cuáles hacer públicas.</p></div>
-        </header>
-        <div class="grid-list">${ownRoutes.map(renderRouteCard).join("")}</div>
-        ${ownRoutes.length ? "" : `<div class="empty-state"><strong>Aún no tienes rutas propias</strong><p>Crea una ruta o duplica una de la comunidad.</p><button class="primary" data-view-action="import">Crear ruta</button></div>`}
-      </section>
-      <section class="route-section public-routes" aria-labelledby="public-routes-title">
-        <header class="section-header">
-          <span class="section-icon coral" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span>
-          <div><span class="section-kicker">Comunidad</span><h3 id="public-routes-title">Rutas públicas <span class="route-count">${publicRoutes.length}</span></h3><p>Recorridos compartidos por otros ciclistas. Entrena con ellos o crea tu propia versión.</p></div>
-        </header>
-        <div class="grid-list">${publicRoutes.map(renderRouteCard).join("")}</div>
-        ${publicRoutes.length ? "" : `<div class="empty-state"><strong>Aún no hay rutas públicas de otros usuarios</strong></div>`}
-      </section>
-      `}
     </section>
   `;
 }
 
 function renderRouteCard(route) {
   return `
-    <article class="card route-card ${route.is_owner ? "owned" : "community"}" data-open-route="${route.id}" role="button" tabindex="0">
+    <article class="card route-card owned" data-open-route="${route.id}" role="button" tabindex="0">
       <div class="route-card-visual" aria-hidden="true">
         <span class="route-symbol"><svg viewBox="0 0 32 32"><path d="M3 25 10 14l6 7 5-10 8 14"/><path d="M4 28h24"/></svg></span>
         <svg class="route-profile" viewBox="0 0 240 72" preserveAspectRatio="none"><path d="M0 63c22-3 31-21 50-20 17 1 23 13 39 9 20-5 27-36 48-33 14 2 20 26 36 25 24-2 30-30 67-34V72H0Z"/></svg>
@@ -541,7 +516,6 @@ function renderRouteCard(route) {
       </div>
       <div class="card-top">
         <div>
-          <span class="eyebrow">${route.is_public ? "Pública" : "Privada"}${route.is_owner ? " · Tu ruta" : " · Comunidad"}</span>
           <h3>${escapeHtml(route.name)}</h3>
           <p>${new Date(route.created_at).toLocaleDateString("es-ES")}</p>
         </div>
@@ -602,7 +576,7 @@ function renderRouteModal() {
             <button data-action="close-route-modal">Cerrar</button>
           </div>
         </header>
-        ${renderRouteForm(state.draft, !route.is_owner)}
+        ${renderRouteForm(state.draft)}
         <div class="chart-shell"><canvas class="chart" data-chart="selected"></canvas></div>
       </section>
     </div>
@@ -635,7 +609,7 @@ function renderRouteDetail() {
           <button class="primary" data-action="start-training">Entrenar</button>
         </div>
       </header>
-      ${renderRouteForm(state.draft, !route.is_owner)}
+      ${renderRouteForm(state.draft)}
       <div class="chart-shell"><canvas class="chart" data-chart="selected"></canvas></div>
     </section>
   `;
@@ -1137,7 +1111,7 @@ function calibrationStep(number, title, description, active) {
   `;
 }
 
-function renderRouteForm(draft, readOnly = false) {
+function renderRouteForm(draft) {
   const calculated = calculateRouteFromSegments(draft);
   const rows = draft.segments.map((segment, index) => `
     <div class="segment-row" data-segment="${index}">
@@ -1146,16 +1120,14 @@ function renderRouteForm(draft, readOnly = false) {
       ${numberInput("Altitud inicial (m)", "start_altitude_m", segment.start_altitude_m)}
       ${numberInput("Altitud final (m)", "end_altitude_m", segment.end_altitude_m)}
       <div class="readonly-field"><span>Pendiente</span><strong data-segment-grade="${index}">${calculateSegmentGrade(segment).toFixed(1)}%</strong></div>
-      ${readOnly ? "" : `<button class="danger small" data-delete-segment="${index}" type="button">Eliminar</button>`}
+      <button class="danger small" data-delete-segment="${index}" type="button">Eliminar</button>
     </div>
   `).join("");
   return `
-    ${readOnly ? `<p class="notice">Ruta pública de otro usuario. Puedes entrenar con ella o duplicarla para editar tu propia copia.</p>` : ""}
-    <fieldset class="panel route-editor" id="route-form" ${readOnly ? "disabled" : ""}>
-      <legend class="sr-only">${readOnly ? "Datos de la ruta pública" : "Editar ruta"}</legend>
+    <fieldset class="panel route-editor" id="route-form">
+      <legend class="sr-only">Editar ruta</legend>
       <div class="form-grid">
         <label class="wide">Nombre<input name="name" value="${escapeAttr(draft.name)}" /></label>
-        ${readOnly ? "" : `<label class="check wide route-visibility"><input type="checkbox" name="is_public" ${draft.is_public ? "checked" : ""} /><span><strong>Hacer pública esta ruta</strong><small>Todos los usuarios podrán verla, entrenar con ella y duplicarla. Solo tú podrás editarla o eliminarla. Desmarca la opción para volver a hacerla privada.</small></span></label>`}
       </div>
       <div class="summary-grid">
         ${readonlyNumber("Distancia total", `${calculated.distance_km.toFixed(2)} km`)}
@@ -1170,7 +1142,7 @@ function renderRouteForm(draft, readOnly = false) {
           <h3>Segmentos</h3>
           <p>${draft.segments.length} tramos</p>
         </div>
-        ${readOnly ? "" : `<button data-action="add-segment" type="button">Añadir segmento</button>`}
+        <button data-action="add-segment" type="button">Añadir segmento</button>
       </div>
       <div class="segments-table">${rows}</div>
     </fieldset>
@@ -1240,11 +1212,9 @@ function bindEvents() {
   document.querySelector("[data-action='update-route']")?.addEventListener("click", updateRoute);
   document.querySelector("[data-action='duplicate-route']")?.addEventListener("click", duplicateRoute);
   document.querySelector("[data-action='delete-route']")?.addEventListener("click", deleteRoute);
-  document.querySelectorAll("[data-library]").forEach(button => button.onclick = () => {
-    state.routes3D = button.dataset.library === "3d";
-    history.replaceState(null, "", location.pathname + location.search + (state.routes3D ? "#3d" : ""));
-    render();
-    app.querySelector('[data-library="' + button.dataset.library + '"]').focus({preventScroll:true});
+  const personal = app.querySelector(".personal-routes");
+  personal?.addEventListener("toggle", () => {
+    if (personal.isConnected) state.personalOpen = personal.open;
   });
   document.querySelectorAll("[data-climb]").forEach(button => button.onclick = () =>
     withLoading("Cargando puerto 3D…", async () => {
@@ -1343,8 +1313,6 @@ function syncDraftFromForm() {
   const target = currentDraft();
   const nameInput = form.querySelector(`[name="name"]`);
   if (nameInput) target.name = nameInput.value;
-  const publicInput = form.querySelector('[name="is_public"]');
-  if (publicInput) target.is_public = publicInput.checked;
   form.querySelectorAll("[data-segment]").forEach((row) => {
     const index = Number(row.dataset.segment);
     ["start_km", "end_km", "start_altitude_m", "end_altitude_m"].forEach((name) => {
@@ -1450,6 +1418,7 @@ async function saveDraft() {
     state.routeDirty = false;
     state.routeModalOpen = true;
     await refresh();
+    state.personalOpen = true;
     setView("routes");
   });
 }
@@ -1473,6 +1442,7 @@ async function duplicateRoute() {
     state.routeDirty = false;
     state.routeModalOpen = true;
     await refresh();
+    state.personalOpen = true;
     setView("routes");
   });
 }
@@ -1485,6 +1455,7 @@ async function deleteRoute() {
     state.routeModalOpen = false;
     state.routeDirty = false;
     await refresh();
+    state.personalOpen = true;
     setView("routes");
   });
 }
@@ -2458,7 +2429,6 @@ function draftToRoute(draft) {
 function routeToDraft(route) {
   return calculateRouteFromSegments({
     name: route.name,
-    is_public: Boolean(route.is_public),
     distance_km: route.distance_km,
     elevation_gain_m: route.elevation_gain_m,
     start_altitude_m: route.start_altitude_m,
@@ -2479,7 +2449,6 @@ function routeToDraft(route) {
 function emptyDraft() {
   return {
     name: "",
-    is_public: false,
     distance_km: 0,
     elevation_gain_m: 0,
     start_altitude_m: 0,

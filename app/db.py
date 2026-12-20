@@ -114,6 +114,7 @@ def init_db() -> None:
         _ensure_sqlite_column(conn, "activities", "strava_status", "TEXT NOT NULL DEFAULT ''")
         _ensure_sqlite_column(conn, "activities", "strava_error", "TEXT NOT NULL DEFAULT ''")
         _ensure_sqlite_column(conn, "routes", "is_public", "INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE routes SET is_public = 0 WHERE is_public <> 0")
         _ensure_sqlite_column(conn, "activities", "route_name", "TEXT NOT NULL DEFAULT ''")
         conn.execute("""
             UPDATE activities SET route_name = COALESCE(
@@ -291,7 +292,7 @@ def create_route(draft: RouteCreate) -> RouteWithSegments:
                 draft.max_grade_percent,
                 now_iso(),
                 draft.original_image_path,
-                draft.is_public,
+                False,
             ),
         )
         route_id = cur.lastrowid
@@ -336,7 +337,7 @@ def update_route(route_id: int, draft: RouteCreate) -> RouteWithSegments | None:
                 draft.avg_grade_percent,
                 draft.max_grade_percent,
                 draft.original_image_path,
-                draft.is_public,
+                False,
                 route_id,
             ),
         )

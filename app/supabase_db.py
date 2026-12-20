@@ -105,11 +105,11 @@ def list_routes(auth: AuthContext) -> list[Route]:
         "routes",
         params={
             "select": ROUTE_SELECT,
-            "or": f"(user_id.eq.{auth.user_id},is_public.eq.true)",
+            "user_id": f"eq.{auth.user_id}",
             "order": "created_at.desc,id.desc",
         },
     )
-    return sorted((_route(row, auth) for row in rows), key=lambda route: not route.is_owner)
+    return [_route(row, auth) for row in rows if row["user_id"] == auth.user_id]
 
 
 def get_route(auth: AuthContext, route_id: int) -> RouteWithSegments | None:
@@ -119,10 +119,11 @@ def get_route(auth: AuthContext, route_id: int) -> RouteWithSegments | None:
         "routes",
         params={
             "id": f"eq.{route_id}",
+            "user_id": f"eq.{auth.user_id}",
             "select": ROUTE_SELECT,
         },
     )
-    if not rows:
+    if not rows or rows[0]["user_id"] != auth.user_id:
         return None
     segment_rows = _all_rows(
         auth,

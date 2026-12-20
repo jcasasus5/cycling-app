@@ -27,14 +27,14 @@ def client(tmp_path, monkeypatch):
         yield client
 
 
-def test_routes_are_private_by_default_and_copies_are_independent(client, route_draft):
+def test_routes_stay_private_and_copies_are_independent(client, route_draft):
     route = client.post("/api/routes", json=route_draft).json()
     assert route["is_public"] is False
     assert route["is_owner"] is True
     route_draft["is_public"] = True
-    public = client.put(f"/api/routes/{route['id']}", json=route_draft).json()
-    assert public["is_public"] is True
-    assert client.get("/api/routes").json()[0]["is_public"] is True
+    updated = client.put(f"/api/routes/{route['id']}", json=route_draft).json()
+    assert updated["is_public"] is False
+    assert client.get("/api/routes").json()[0]["is_public"] is False
     copy = client.post(f"/api/routes/{route['id']}/duplicate").json()
     assert copy["id"] != route["id"]
     assert copy["is_public"] is False
@@ -66,7 +66,7 @@ def test_api_rejects_public_route_writes_by_another_user(client, route_draft, mo
 
 
 @pytest.mark.parametrize("server_cap", [1, 2])
-def test_supabase_lists_all_routes_with_ownership_and_own_first(client, route_draft, monkeypatch, server_cap):
+def test_supabase_lists_only_own_routes_across_pages(client, route_draft, monkeypatch, server_cap):
     template = db.create_route(RouteCreate(**route_draft)).model_dump(exclude={"segments", "is_owner"})
     rows = [
         {**template, "id": 3, "user_id": "other", "is_public": True},
@@ -80,7 +80,7 @@ def test_supabase_lists_all_routes_with_ownership_and_own_first(client, route_dr
     def rest(method, url, *, headers, params, **_):
         assert method == "GET" and url.endswith("/routes")
         assert headers["Authorization"] == "Bearer user-token"
-        assert params["or"] == "(user_id.eq.owner,is_public.eq.true)"
+        assert params["user_id"] == "eq.owner"
         assert params["order"] == "created_at.desc,id.desc"
         offset = int(params["offset"])
         offsets.append(offset)
@@ -88,8 +88,8 @@ def test_supabase_lists_all_routes_with_ownership_and_own_first(client, route_dr
 
     monkeypatch.setattr(httpx, "request", rest)
     result = supabase_db.list_routes(AuthContext("owner", "user-token"))
-    assert [route.id for route in result] == [2, 1, 3]
-    assert [route.is_owner for route in result] == [True, True, False]
+    assert [route.id for route in result] == [2, 1]
+    assert [route.is_owner for route in result] == [True, True]
     assert "user_id" not in result[0].model_dump()
     assert offsets[-1] == len(rows)
 
@@ -98,6 +98,7 @@ def test_supabase_lists_all_routes_with_ownership_and_own_first(client, route_dr
 @pytest.mark.parametrize("status", ["partial", "completed"])
 def test_deleting_any_route_preserves_activity_samples_and_export(client, route_draft, is_public, status):
     route = client.post("/api/routes", json={**route_draft, "is_public": is_public}).json()
+    assert route["is_public"] is False
     activity = client.post("/api/activities", json={
         "route_id": route["id"], "started_at": "2026-08-31T10:00:00Z", "ended_at": "2026-08-31T10:01:00Z",
         "status": status, "active_seconds": 60, "total_seconds": 60, "distance_km": 0.5,

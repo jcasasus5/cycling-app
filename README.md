@@ -49,7 +49,7 @@ Cada fabricante puede presentar una secuencia distinta. Si el rodillo no anuncia
 - Biblioteca de rutas con distancia, desnivel, pendiente media y pendiente maxima.
 - Editor de segmentos con altitud inicial/final y pendiente calculada.
 - Rutas privadas por defecto, con opción de compartirlas con todos los usuarios registrados.
-- Biblioteca con tus rutas primero y las rutas públicas de otros usuarios después; copias privadas e independientes.
+- Puertos 3D para todos y una biblioteca privada de rutas personales por cuenta.
 - Importacion de perfiles desde imagen usando OpenAI Vision.
 - Grafico uniforme de altimetria en canvas.
 - Entrenamiento en vivo con posicion sobre el perfil.
@@ -111,15 +111,11 @@ http://127.0.0.1:8000
 5. Inicia el entrenamiento.
 6. Guarda parcial, termina manualmente o deja que se complete al llegar al final.
 
-## Rutas públicas y conservación de actividades
+## Puertos 3D y rutas personales
 
-Al crear una ruta o abrir una de tus rutas, marca `Hacer pública esta ruta` y guarda los cambios. Todos los usuarios registrados podrán consultarla, entrenar con ella y duplicarla. Solo el creador puede modificarla o eliminarla; los permisos también se comprueban en la API y mediante RLS en Supabase. Desmarca la opción para volver a hacerla privada. Las rutas existentes no se publican automáticamente.
+Al entrar en **Rutas** aparece el catálogo 3D. Despliega **Mis rutas** para crear, editar, duplicar o eliminar tus propios recorridos. Cada copia conserva sus segmentos y se puede modificar de forma independiente.
 
-La biblioteca muestra `Tus rutas` primero, incluidas las que has compartido, y después `Rutas públicas` con todas las rutas compartidas por otros usuarios. Se actualiza al entrar en Rutas y carga todas las páginas de Supabase. Al duplicar una ruta, se crea una copia privada con sus segmentos, propiedad del usuario que la duplica; los cambios en esa copia no afectan al original.
-
-Eliminar una ruta **nunca elimina las actividades guardadas sobre ella**, sea pública o privada. Se conservan el nombre registrado, las métricas, las muestras y la descarga TCX. Las actividades siguen siendo privadas. Si la ruta se elimina o deja de ser accesible, su actividad sigue disponible, aunque ya no se puede continuar una actividad parcial sobre esa ruta.
-
-Antes de desplegar este código en Supabase, aplica `supabase/migrations/20260831113544_public_routes.sql`. Incluye la visibilidad, los permisos, la duplicación y el cambio de la relación de actividades a `ON DELETE SET NULL`. La migración opcional de Strava no es necesaria para esta función. En SQLite, la actualización se realiza al arrancar y conserva las actividades y sus muestras existentes dentro de una migración transaccional.
+La migración `private_personal_routes` deja las rutas compartidas anteriormente en la cuenta de su creador e impide volver a publicarlas. Las actividades de otros ciclistas se desvinculan del recorrido y conservan el nombre registrado, métricas y muestras para consulta y exportación. Lo mismo ocurre cuando eliminas una ruta.
 
 Las pruebas de API y SQLite se ejecutan con `python3 -m pytest -q -s`. La prueba adicional `tests/sql/public_routes.sql` comprueba permisos reales entre dos usuarios en PostgreSQL y revierte sus datos al finalizar. Con un contenedor desechable que tenga el esquema de autenticación de Supabase y las migraciones aplicadas:
 

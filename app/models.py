@@ -23,7 +23,6 @@ class RouteSegment(RouteSegmentBase):
 
 class RouteBase(BaseModel):
     name: str = Field(min_length=1)
-    is_public: bool = False
     distance_km: float = Field(gt=0)
     elevation_gain_m: float = Field(ge=0)
     start_altitude_m: float
@@ -38,6 +37,7 @@ class RouteCreate(RouteBase):
 
 
 class Route(RouteBase):
+    is_public: bool = False
     id: int
     created_at: str
     is_owner: bool = True
