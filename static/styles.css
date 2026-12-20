@@ -2652,7 +2652,6 @@ input[type="checkbox"] {
   color: var(--muted);
 }
 .personal-routes .grid-list { padding-bottom: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
-.lab-more { color:#106a58; justify-self:start; font-weight:650; }
 @media (max-width: 640px) {
   .training-hero:has(+ .training-layout .ride-view) { padding: 14px; gap: 12px; }
   .training-hero:has(+ .training-layout .ride-view) .actions {

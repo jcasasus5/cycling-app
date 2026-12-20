@@ -1,4 +1,3 @@
-import { contactOffset } from "./framing.js";
 import * as T from "./three/three.module.min.js";
 import { rider } from "./rider.js?v=2";
 const V = (...a) => new T.Vector3(...a),
@@ -615,7 +614,7 @@ async function landscape(world, points, mode) {
   landmarks(world, data, project, at, forward, half, fr);
   return { at, forward, updateScenery, half, rows: data.rows };
 }
-export async function scene(host, points, video, fr = false, weather) {
+export async function scene(host, points, climb, weather) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
   renderer.shadowMap.enabled = true;
@@ -643,10 +642,10 @@ export async function scene(host, points, video, fr = false, weather) {
     sun.target,
     new T.HemisphereLight(0xdceaff, 0xbab39a, 1.58),
   );
-  const animate = rider(group, !video);
+  const animate = rider(group, true);
   // Contact shadows at the tyres stay sharp even when the sun shadow map
   // is scaled for a wide bend.
-  if (!video) {
+  {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 64;
     const ctx = canvas.getContext("2d");
@@ -667,18 +666,9 @@ export async function scene(host, points, video, fr = false, weather) {
       group.add(shadow);
     }
   }
-  const route = video ? null : await landscape(world, points, fr);
-  if (video) {
-    const plane = new T.Mesh(
-      new T.PlaneGeometry(16, 16),
-      new T.ShadowMaterial({ opacity: 0.34 }),
-    );
-    plane.rotation.x = -Math.PI / 2;
-    plane.receiveShadow = true;
-    world.add(plane);
-  }
+  const route = await landscape(world, points, climb);
   let width, height;
-  return (m, phase, { center = 0.5, heading = 0 } = {}) => {
+  return (m, phase) => {
     if (width !== host.clientWidth || height !== host.clientHeight) {
       width = host.clientWidth;
       height = host.clientHeight;
@@ -705,26 +695,13 @@ export async function scene(host, points, video, fr = false, weather) {
     group.rotation.order = "YXZ";
     group.rotation.y = Math.atan2(-dir.x, -dir.z);
     group.rotation.x = Math.asin(dir.y);
-    if (video) {
-      // Shift the rider and its projected shadow together, pivoting on the rear tyre.
-      camera.setViewOffset(
-        width,
-        height,
-        -contactOffset(center, width, height),
-        0,
-        width,
-        height,
-      );
-      group.rotation.y = -heading;
-      group.position.x = 0.5 * Math.sin(heading);
-    }
     animate(phase, m, dir.y);
     sun.target.position.copy(p);
     const evening = weather?.value === "evening",
       mist = weather?.value === "mist";
     sun.position
       .copy(p)
-      .add(video ? V(-18, 26, -9) : evening ? V(-26, 15, 12) : V(24, 30, 11));
+      .add(evening ? V(-26, 15, 12) : V(24, 30, 11));
     if (route) {
       const covered =
         route.rows[Math.min(route.rows.length - 1, Math.floor(m / 5))][1] < 0;
@@ -735,13 +712,13 @@ export async function scene(host, points, video, fr = false, weather) {
     }
     camera.position
       .copy(p)
-      .addScaledVector(look, video ? -6.5 : -5.15)
-      .addScaledVector(up, video ? 1.55 : 1.65);
+      .addScaledVector(look, -5.15)
+      .addScaledVector(up, 1.65);
     camera.lookAt(
       p
         .clone()
         .addScaledVector(look, 3)
-        .addScaledVector(up, video ? 1.18 : 0.95),
+        .addScaledVector(up, 0.95),
     );
     renderer.render(world, camera);
   };

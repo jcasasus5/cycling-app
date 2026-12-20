@@ -1,4 +1,4 @@
-# Geografía del laboratorio
+# Geografía de los puertos 3D
 
 Las escenas son reconstrucciones. Se muestrea la carretera cada 5 m. La pendiente se deriva de la cota suavizada y no representa una medición directa. Las vistas de mañana, tarde y niebla simulan condiciones ambientales. La geometría de protecciones, fachadas, cubiertas, árboles, marcas viales y carteles es ilustrativa. El sombreado y los materiales no proceden de fotografías a pie de carretera.
 

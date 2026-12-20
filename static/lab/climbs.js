@@ -1,7 +1,6 @@
 export const climbs = [
   {
     id: "angliru",
-    mode: "alpine",
     name: "Angliru",
     from: "La Vega",
     stats: {
@@ -101,6 +100,13 @@ export const climbs = [
     fr: true,
   },
 ];
+export function climbStops(climb, points) {
+  if (climb.stops) return climb.stops;
+  const end = (points.length - 1) * 5;
+  const peak = points.reduce((best, p, i) => p[3] > points[best][3] ? i : best, 0) * 5;
+  return [[0, "Salida"], [Math.round(end / 10) * 5, "Mitad"], [peak, "Rampa máxima"], [end - 250, "Meta ↗"]];
+}
+
 export function averageGrade(climb) {
   return climb.stats.avg_grade_percent.toFixed(2).replace(".", ",") + " %";
 }
@@ -189,7 +195,7 @@ export function mountRide(slot, training, profile, cadence) {
       host.textContent =
         "3D no disponible. Puedes seguir entrenando con el perfil.";
   }
-  import("./alpine.js?v=5")
+  import("./alpine.js?v=6")
     .then(async ({ scene }) => {
       if (ride !== current) return;
       const weather = {
@@ -200,7 +206,6 @@ export function mountRide(slot, training, profile, cadence) {
       const draw = await scene(
         host,
         profile.points,
-        false,
         profile.climb,
         weather,
       );

@@ -4,50 +4,17 @@
     name="viewport"
     content="width=device-width,initial-scale=1"
   />
-  <title>Angliru · Climber Lab</title>
-  <link rel="stylesheet" href="lab.css?v=6" />
+  <title>Puerto 3D · Climber</title>
+  <link rel="stylesheet" href="puerto.css" />
   <header>
-    <a href="/">← Climber</a><b>LAB &nbsp; / &nbsp; 01</b
-    ><span>Prueba pública</span>
+    <a href="/#3d">← Puertos 3D</a><b>Climber</b><span>Demo</span>
   </header>
   <main>
-    <nav aria-label="Experimentos">
-      <a href="?mode=alpine">Angliru 3D</a
-      ><a href="?mode=portalet">Portalet 3D</a
-      ><a href="?mode=original">Original</a
-      ><a href="?mode=grimone">Vídeo real</a>
-    </nav>
-    <div id="rides" hidden>
-      <a href="?mode=grimone">Col de Grimone <span>8,63 km</span></a>
-      <a href="?mode=video">Valdrôme <span>265 m</span></a>
-    </div>
-    <div id="source" hidden>
-      <span id="caption"
-        >Valdrôme · 265 m con GPS ·
-        <a
-          href="https://cycling.vangestel.online/indoor/videos/france/valdrome-2/"
-          >Fred Van Gestel</a
-        >
-        · Extracto adaptado
-        <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/"
-          >CC BY-NC-SA 4.0</a
-        ></span
-      >
-      <label id="upload"
-        >Angliru · Usar mi vídeo<input
-          id="file"
-          type="file"
-          accept="video/*"
-          hidden
-      /></label>
-    </div>
     <section id="stage">
-      <video muted playsinline preload="metadata" hidden id="film"></video>
       <div id="sky"></div>
-      <span id="buffering" hidden>Cargando vídeo…</span>
       <div class="title">
-        <small>ASTURIAS &nbsp; / &nbsp; LA VEGA</small>
-        <h1>Angliru</h1>
+        <small></small>
+        <h1></h1>
       </div>
       <div class="slope">
         <strong id="percent">—</strong><small>PENDIENTE</small>
@@ -63,7 +30,7 @@
       <div class="row">
         <strong id="distance"></strong><span id="summary"></span>
       </div>
-      <small id="meanGrade" hidden></small>
+      <small id="meanGrade"></small>
       <div class="profile">
         <canvas id="chart"></canvas
         ><input
@@ -75,19 +42,14 @@
           value="0"
         />
       </div>
-      <div class="row">
-        <button data-m="0">La Vega</button
-        ><button data-m="5800">Tramo duro</button
-        ><button id="peak">Rampa máxima</button
-        ><button data-m="11900">Meta ↗</button>
-      </div>
+      <div class="row" id="stops"></div>
       <div class="controls">
         <button id="play" disabled>Iniciar demo</button
         ><select id="pace" aria-label="Velocidad de demostración">
           <option value="12">12 km/h</option>
           <option value="24" selected>24 km/h</option>
           <option value="60">60 km/h</option></select
-        ><select hidden id="weather" aria-label="Luz y tiempo">
+        ><select id="weather" aria-label="Luz y tiempo">
           <option value="morning">Mañana</option>
           <option value="evening">Tarde</option>
           <option value="mist">Niebla</option></select
@@ -95,11 +57,9 @@
         ><span id="status" role="status">Cargando recorrido…</span>
       </div>
       <small id="fallback" role="status"></small>
-      <button id="retry" hidden>Reintentar vídeo</button>
-      <button id="profileMode" hidden>Continuar en 3D</button>
     </section>
     <details>
-      <summary>Cómo funciona esta prueba</summary>
+      <summary>Cómo funciona la demo</summary>
       <p>
         Recorre el puerto en demo o conecta un rodillo FTMS con Chrome o Edge
         por Bluetooth. En modo rodillo, la velocidad marca el avance y la
@@ -111,12 +71,8 @@
         Instituto Geográfico Nacional de España. Portalet usa BD TOPO, LiDAR HD,
         relieve y ortofoto del IGN francés (Licence Ouverte 2.0) y Copernicus
         DEM GLO-30. Fachadas, protecciones sin cartografiar y tiempo simulados.
-        <a href="sources/geography.md">Fuentes y precisión</a>. Texturas y cielo
-        de <a href="https://polyhaven.com/">Poly Haven (CC0)</a>. En vídeo cada
-        grabación incluye su GPS y una trayectoria estimada sobre el asfalto.
-        Para probar el Angliru selecciona una grabación completa de La Vega a la
-        meta. Se reproduce localmente, sin subirla, con sincronización
-        aproximada por duración y distancia.
+        <a href="lab/sources/geography.md">Fuentes y precisión</a>. Texturas y
+        cielo de <a href="https://polyhaven.com/">Poly Haven (CC0)</a>.
       </p>
       <p>
         Carretera y pendientes estimadas cada 5 m con suavizado. El paisaje es
@@ -128,10 +84,10 @@
         <a href="https://www.ign.es">Instituto Geográfico Nacional de España</a
         >, MDT05 vía WCS,
         <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
-        <a href="angliru.json" download>Angliru (ODbL)</a> ·
-        <a href="portalet.json" download>Portalet</a>.
+        <a href="lab/angliru.json" download>Angliru (ODbL)</a> ·
+        <a href="lab/portalet.json" download>Portalet</a>.
       </p>
     </details>
   </main>
-  <script type="module" src="lab.js?v=8"></script>
+  <script type="module" src="puerto.js"></script>
 </html>

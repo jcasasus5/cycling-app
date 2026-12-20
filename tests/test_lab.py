@@ -3,9 +3,9 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
-def test_public_angliru_lab():
+def test_public_3d_demo():
     client = TestClient(app)
-    for asset in ("index.html", "lab.css", "lab.js", "scene.js",
+    for asset in ("climbs.js",
                   "three/three.module.min.js", "three/three.core.min.js"):
         assert client.get("/static/lab/" + asset).status_code == 200
     points = client.get("/static/lab/angliru.json").json()
@@ -18,86 +18,21 @@ def test_public_angliru_lab():
         assert 300 < altitude < 1600 and -15 < grade < 26
 
 
-def test_lab_comparison_assets_and_video_timing():
+def test_3d_assets():
     client = TestClient(app)
     base = "/static/lab/"
     for name in ("alpine.js", "rider.js", "assets/sky.jpg",
                  "assets/aerial_asphalt_01.jpg", "assets/aerial_grass_rock.jpg"):
         assert client.get(base + name).status_code == 200
     assert len(client.get(base + "assets/terrain.bin").content) == 888 * 555 * 2
-    points = client.get(base + "valdrome.json").json()
-    assert len(points) == 54
-    assert points[0][4] == 0
-    assert 89 < points[-1][4] <= 90
-    assert all(a[4] < b[4] for a, b in zip(points, points[1:]))
-    chunk = client.get(base + "assets/valdrome.mp4", headers={"Range": "bytes=0-31"})
-    assert chunk.status_code == 206
-    assert chunk.content[4:8] == b"ftyp"
 
 
-def test_grimone_ascent_and_timing():
+def test_demo_replaces_lab_and_video():
     client = TestClient(app)
-    points = client.get("/static/lab/grimone.json").json()
-    assert len(points) == 1727
-    assert points[0][4] == 0
-    assert points[-1][4] == 2738
-    assert all(a[4] < b[4] for a, b in zip(points, points[1:]))
-    assert 427 < sum(max(0, b[2]-a[2]) for a, b in zip(points, points[1:])) < 429
-
-
-def test_rider_follows_video_position_and_survives_seeks():
-    import subprocess
-    from pathlib import Path
-
-    subprocess.run(["node", "--input-type=module", "-e", """
-      import assert from 'node:assert/strict';
-      import {readFileSync} from 'node:fs';
-      import { framing, contactOffset } from './framing.js';
-      for (const [route,count] of [['valdrome',180],['grimone',5477]]) {
-        const samples = JSON.parse(readFileSync(route+'-road.json'));
-        assert.equal(samples.length,count);
-        let last = framing(samples,0), min = 1, max = 0;
-        for (let frame=0; frame<count*12.5; frame++) {
-          const view = framing(samples,frame/25);
-          min=Math.min(min,view.center);
-          max=Math.max(max,view.center);
-          assert(Math.abs(view.center - last.center) < .009);
-          assert(Math.abs(view.heading) < .30);
-          assert(Math.abs(contactOffset(view.center,390,363)) < 155);
-          last=view;
-        }
-        assert(max-min > .10);
-        assert.equal(framing(samples,9999).center,samples.at(-1)[0]);
-        assert.equal(framing(samples,0).center,samples[0][0]);
-      }
-      assert.equal(contactOffset(.625,960,440),120);
-      assert.equal(contactOffset(.625,390,360),80);
-    """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
-
-
-def test_grimone_inline_ranges(monkeypatch):
-    from app import lab_video
-
-    client = TestClient(app)
-    url = "/api/lab/grimone.mp4"
-    size = lab_video.SIZE
-    assert client.head(url).headers["content-length"] == str(size)
-    assert lab_video.window("bytes=500-") == (500, 500 + lab_video.WINDOW - 1)
-
-    async def read(start, end):
-        assert (start, end) in [(0, 1), (size - 2, size - 1)]
-        return b"ab"
-
-    monkeypatch.setattr(lab_video, "read_window", read)
-    for value, start in [("bytes=0-1", 0), ("bytes=-2", size - 2)]:
-        response = client.get(url, headers={"Range": value})
-        assert response.status_code == 206
-        assert response.headers["content-type"] == "video/mp4"
-        assert response.headers["content-disposition"] == "inline"
-        assert response.headers["content-range"] == f"bytes {start}-{start+1}/{size}"
-        assert response.content == b"ab"
-    for value in ["bytes=4-1", "bytes=-0", f"bytes={size}-", "bytes=0-1,4-5"]:
-        assert client.get(url, headers={"Range": value}).status_code == 416
+    for asset in ("puerto.html", "puerto.css", "puerto.js"):
+        assert client.get("/static/" + asset).status_code == 200
+    for path in ("/static/lab/index.html", "/api/lab/grimone.mp4", "/static/lab/assets/valdrome.mp4"):
+        assert client.get(path).status_code == 404
 
 
 def test_angliru_mountain_assets():

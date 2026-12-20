@@ -11,7 +11,6 @@ from fastapi.staticfiles import StaticFiles
 from app import db, strava, supabase_db
 from app.auth import AuthContext, auth_enabled, local_mode, public_config, require_user
 from app.climbs import require_editable, router as climbs_router
-from app.lab_video import router as lab_video_router
 from app.models import (
     Activity,
     ActivityCreate,
@@ -31,7 +30,6 @@ from app.secrets import decrypt_secret, encrypt_secret
 
 
 app = FastAPI(title="Climber Indoor Cycling", version="0.1.0")
-app.include_router(lab_video_router)
 app.include_router(climbs_router)
 
 

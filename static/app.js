@@ -1,4 +1,4 @@
-import { averageGrade, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=3";
+import { averageGrade, climbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=4";
 import { FtmsTrainer } from "./ftms-trainer.js";
 
 const app = document.querySelector("#app");
@@ -482,7 +482,7 @@ function renderClimbCatalog(guest) {
         <span class="climb-name"><strong>${c.name}</strong><small>Desde ${c.from}</small></span>
         <b>${c.stats.distance_km.toFixed(2)} km · +${c.stats.elevation_gain_m} m ↗</b>`;
       return guest
-        ? `<a class="fixed-card" href="/static/lab/index.html?mode=${c.mode || c.id}">${content}</a>`
+        ? `<a class="fixed-card" href="/static/puerto.html?id=${c.id}">${content}</a>`
         : `<button type="button" class="fixed-card" data-climb="${c.id}">${content}</button>`;
     }).join("")}</div>
   </section>`;
@@ -501,7 +501,6 @@ function renderRoutes() {
         ${ownRoutes.length ? `<div class="grid-list">${ownRoutes.map(renderRouteCard).join("")}</div>` : ""}
       </details>
       ${renderClimbCatalog(false)}
-      <a class="lab-more" href="/static/lab/index.html">Más experimentos en Climber Lab ↗</a>
     </section>
   `;
 }
@@ -1500,8 +1499,7 @@ function renderClimb(route, t, cadence, power) {
   const { climb, points } = route.reconstruction;
   const end = (points.length - 1) * 5;
   const m = t.preview ?? t.km * 1000;
-  const peak = points.reduce((best,p,i) => p[3] > points[best][3] ? i : best, 0) * 5;
-  const stops = climb.stops ?? [[0,"Salida"],[Math.round(end/10)*5,"Mitad"],[peak,"Rampa máxima"],[end-250,"Meta ↗"]];
+  const stops = climbStops(climb, points);
   return `<section class="ride-panel">
     <div class="ride-view">
       <div data-climb-stage></div>
@@ -1516,7 +1514,7 @@ function renderClimb(route, t, cadence, power) {
         <input aria-label="Explorar el puerto en metros" type="range" min="0" max="${end}" step="5" value="${m}" ${t.running?"disabled":""}></div>
       <div>${stops.map(([d,label])=>`<button data-preview="${d}" ${t.running?"disabled":""}>${label}</button>`).join("")}</div>
       <div><select aria-label="Luz y tiempo" data-light>${[["morning","Mañana"],["evening","Tarde"],["mist","Niebla"]].map(([id,label])=>`<option value="${id}" ${t.weather===id?"selected":""}>${label}</option>`).join("")}</select>
-      <a href="/static/lab/index.html?mode=${climb.mode || climb.id}" target="_blank" rel="noopener">Demo sin guardar ↗</a></div>
+      <a href="/static/puerto.html?id=${climb.id}" target="_blank" rel="noopener">Demo sin guardar ↗</a></div>
       <small data-preview-note>La vista previa no cambia la distancia entrenada.</small>
       <button data-return-position hidden>Volver a mi posición</button>
     </div>
