@@ -466,6 +466,9 @@ function renderRoutes() {
         </div>
         <button class="primary hero-action" data-view-action="import"><span aria-hidden="true">+</span> Crear nueva ruta</button>
       </header>
+      <a href="/static/lab/index.html" style="display:flex;justify-content:space-between;gap:12px;padding:16px 20px;background:#123e37;color:white;border-radius:16px;text-decoration:none">
+        <strong>Climber Lab · Angliru 3D</strong><span>Probar con o sin rodillo →</span>
+      </a>
       <section class="route-section own-routes" aria-labelledby="own-routes-title">
         <header class="section-header">
           <span class="section-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>

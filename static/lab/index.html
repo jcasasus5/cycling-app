@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="es">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Angliru · Climber Lab</title>
+  <link rel="stylesheet" href="lab.css" />
+  <header>
+    <a href="/">← Climber</a><b>LAB &nbsp; / &nbsp; 01</b
+    ><span>Prueba pública</span>
+  </header>
+  <main>
+    <section id="stage">
+      <div id="sky"></div>
+      <div class="title">
+        <small>ASTURIAS &nbsp; / &nbsp; LA VEGA</small>
+        <h1>Angliru</h1>
+      </div>
+      <div class="slope">
+        <strong id="percent">—</strong><small>PENDIENTE</small>
+      </div>
+      <div class="stats">
+        <div><b id="speed">0</b> km/h</div>
+        <div><b id="rpm">—</b> rpm</div>
+        <div><b id="watts">—</b> W</div>
+        <div><b id="alt">—</b> m</div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="row">
+        <strong id="distance"></strong><span id="summary"></span>
+      </div>
+      <div class="profile">
+        <canvas id="chart"></canvas
+        ><input
+          id="seek"
+          aria-label="Posición en la subida en metros"
+          type="range"
+          min="0"
+          step="5"
+          value="0"
+        />
+      </div>
+      <div class="row">
+        <button data-m="0">La Vega</button
+        ><button data-m="5800">Tramo duro</button
+        ><button id="peak">Rampa máxima</button
+        ><button data-m="11900">Meta ↗</button>
+      </div>
+      <div class="controls">
+        <button id="play" disabled>Iniciar demo</button
+        ><select id="pace" aria-label="Velocidad de demostración">
+          <option value="12">12 km/h</option>
+          <option value="24" selected>24 km/h</option>
+          <option value="60">60 km/h</option></select
+        ><button id="pair">Conectar rodillo</button
+        ><span id="status" role="status">Cargando recorrido…</span>
+      </div>
+      <small id="fallback"></small>
+    </section>
+    <details>
+      <summary>Cómo funciona esta prueba</summary>
+      <p>
+        Recorre el puerto en demo o conecta un rodillo FTMS con Chrome o Edge
+        por Bluetooth. En modo rodillo, la velocidad marca el avance y la
+        resistencia simula la mitad de la pendiente, entre 0 y 8 %. Pausa para
+        cambiar de tramo. No se guarda actividad.
+      </p>
+      <p>
+        Carretera y pendientes estimadas cada 5 m con suavizado. El paisaje es
+        ilustrativo. Trazado ©
+        <a href="https://www.openstreetmap.org/copyright"
+          >OpenStreetMap y colaboradores (ODbL)</a
+        >
+        vía OSRM. Elevaciones ©
+        <a href="https://www.ign.es">Instituto Geográfico Nacional de España</a
+        >, MDT05 vía WCS,
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+        <a href="angliru.json" download>Datos derivados (ODbL)</a>.
+      </p>
+    </details>
+  </main>
+  <script type="module" src="lab.js"></script>
+</html>
