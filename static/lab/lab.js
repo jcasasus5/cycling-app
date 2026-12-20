@@ -9,12 +9,38 @@ const videoMode = sample || mode === "local";
 const route = grimone ? "grimone" : "valdrome";
 const title = grimone ? "Col de Grimone" : "Valdrôme";
 const film = $("film");
+let usingProfile = false;
+let waitingSince = null;
 function videoError() {
+  if (sample) {
+    useProfile();
+    return;
+  }
   if (running) stop("Error de vídeo");
-  $("fallback").textContent = sample
-    ? "No se pudo cargar la grabación. Recarga la página o prueba la otra ruta."
-    : "No se pudo abrir el vídeo. Prueba con MP4 H.264.";
+  $("fallback").textContent =
+    "No se pudo abrir el vídeo. Prueba con MP4 H.264.";
   controls();
+}
+
+async function useProfile() {
+  if (usingProfile || !sample) return;
+  usingProfile = true;
+  film.pause();
+  film.hidden = true;
+  $("fallback").textContent =
+    "No se pudo cargar el vídeo. Continúas en el mismo recorrido con el perfil GPS.";
+  $("retry").hidden = false;
+  $("sky").style.opacity = "";
+  controls();
+  await renderScene();
+}
+
+function playVideo() {
+  film.play().catch((error) => {
+    if (error.name === "AbortError" || !running || usingProfile) return;
+    if (sample) useProfile();
+    else stop("El navegador bloqueó el vídeo");
+  });
 }
 document
   .querySelector(
@@ -119,6 +145,11 @@ async function switchLocal(url) {
     if (!r.ok) throw Error("No se pudo cargar el Angliru");
     points = await r.json();
     sample = false;
+    const restoreVideo = usingProfile;
+    usingProfile = false;
+    film.hidden = false;
+    $("retry").hidden = true;
+    $("fallback").textContent = "";
     $("sky").style.opacity = "";
     $("rides").querySelector("[aria-current]")?.removeAttribute("aria-current");
     mode = "local";
@@ -136,6 +167,7 @@ async function switchLocal(url) {
     $("caption").textContent =
       "Angliru · Vídeo local · Sincronización lineal aproximada";
     film.src = url;
+    if (restoreVideo) await renderScene();
   } catch (e) {
     URL.revokeObjectURL(url);
     status(e.message);
@@ -169,7 +201,9 @@ const bike = new FtmsTrainer({
 });
 function controls() {
   $("play").disabled =
-    busy || (videoMode && (!Number.isFinite(film.duration) || !!film.error));
+    busy ||
+    (videoMode && !sample && (!Number.isFinite(film.duration) || !!film.error));
+  $("retry").disabled = running || busy;
   document.querySelector("nav").inert = $("rides").inert =
     running || busy || bike.connected;
   $("upload").hidden = running || busy || bike.connected;
@@ -242,6 +276,9 @@ $("play").onclick = async () => {
     }
     if (document.hidden) return stop("En pausa");
     running = true;
+    waitingSince = null;
+    // Some mobile browsers defer even the metadata until a user gesture.
+    if (videoMode && !usingProfile && !bike.connected) playVideo();
     last = performance.now();
     ready();
   } catch (e) {
@@ -311,13 +348,20 @@ function profile() {
 }
 let painted = -1;
 film.onloadedmetadata = () => {
-  if ($("fallback").textContent.startsWith("No se pudo"))
+  if (!usingProfile && $("fallback").textContent.startsWith("No se pudo"))
     $("fallback").textContent = "";
   controls();
   painted = -1;
 };
 film.onerror = videoError;
-if (film.error) videoError();
+$("retry").onclick = () => {
+  usingProfile = false;
+  $("retry").hidden = true;
+  $("fallback").textContent = "";
+  film.hidden = false;
+  film.load();
+  renderScene();
+};
 function syncFilm(speed) {
   if (!Number.isFinite(film.duration) || film.error) return;
   const i = Math.min(points.length - 2, Math.floor(m / 5));
@@ -333,11 +377,7 @@ function syncFilm(speed) {
   } else {
     if (!film.seeking && Math.abs(drift) > 0.65) film.currentTime = target;
     film.playbackRate = Math.max(0.25, Math.min(8, rate + drift * 0.25));
-    if (film.paused)
-      film.play().catch((e) => {
-        if (e.name !== "AbortError" && running)
-          stop("El navegador bloqueó el vídeo");
-      });
+    if (film.paused) playVideo();
   }
 }
 // Use the presented frame rather than the playback clock during buffering.
@@ -373,11 +413,16 @@ function frame(now) {
   // stable until enough data arrives or repeated seek requests starve playback.
   const buffering =
     sample &&
+    !usingProfile &&
     (film.seeking ||
       film.readyState < 2 ||
       (!film.paused && film.readyState < 3));
   if (!buffering) m = Math.min(end, m + (speed * dt) / 3.6);
-  if (videoMode) syncFilm(speed);
+  if (running && buffering) {
+    waitingSince ??= now;
+    if (now - waitingSince > 12000) useProfile();
+  } else waitingSince = null;
+  if (videoMode && !usingProfile) syncFilm(speed);
   $("buffering").hidden =
     !sample || !!film.error || !buffering || (!running && !film.seeking);
   if (!buffering) phase += (dt * rpm * Math.PI) / 30;
@@ -393,7 +438,8 @@ function frame(now) {
   $("rpm").textContent = Math.round(rpm);
   $("watts").textContent = running && live ? (data.power_w ?? "—") : "—";
   const displayed = presented ?? film.currentTime;
-  const newFrame = sample && road && !film.seeking && filmTime !== displayed;
+  const newFrame =
+    sample && !usingProfile && road && !film.seeking && filmTime !== displayed;
   if (newFrame) {
     filmTime = displayed;
     pose = framing(road, displayed);
@@ -414,18 +460,38 @@ function frame(now) {
   painted = m;
   requestAnimationFrame(frame);
 }
+let sceneVersion = 0;
 controls();
 ready();
 requestAnimationFrame(frame);
 new ResizeObserver(() => (painted = -1)).observe(chart);
-try {
-  if (!sample || road)
-    draw =
-      mode === "alpine" || videoMode
-        ? await (await import("./alpine.js")).scene($("sky"), points, videoMode)
-        : (await import("./scene.js")).scene($("sky"), points);
-  painted = -1;
-} catch (e) {
-  $("fallback").textContent = "Vista 3D no disponible. El perfil sigue activo.";
-  console.warn(e);
+async function renderScene() {
+  const version = ++sceneVersion;
+  draw = null;
+  const host = $("sky");
+  for (const canvas of host.querySelectorAll("canvas")) {
+    canvas
+      .getContext("webgl2")
+      ?.getExtension("WEBGL_lose_context")
+      ?.loseContext();
+    canvas.remove();
+  }
+  try {
+    if (sample && !road && !usingProfile) return;
+    const original = usingProfile || (!videoMode && mode !== "alpine");
+    const module = original
+      ? await import("./scene.js")
+      : await import("./alpine.js");
+    if (version !== sceneVersion) return;
+    const render = await module.scene(host, points, videoMode && !usingProfile);
+    if (version !== sceneVersion) return;
+    draw = render;
+    painted = -1;
+  } catch (e) {
+    $("fallback").textContent =
+      "Vista 3D no disponible. El perfil sigue activo.";
+    console.warn(e);
+  }
 }
+if (film.error) videoError();
+else renderScene();
