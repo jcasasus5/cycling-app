@@ -195,3 +195,27 @@ def test_fixed_climbs_have_independent_segment_free_history(client, route_draft)
         assert client.post("/api/routes", json=forged).status_code == 409
         own = client.post("/api/routes", json=dict(route_draft, name=fixed["name"])).json()
         assert own["id"] != fixed["id"] and own["segments"]
+
+
+def test_climbs_share_the_catalog_but_not_activity_references(client, monkeypatch):
+    from app import climbs
+
+    monkeypatch.setattr(climbs, "auth_enabled", lambda: True)
+    owned = {}
+
+    def create(auth, draft):
+        route = db.create_route(draft)
+        owned.setdefault(auth.user_id, []).append(route)
+        return route
+
+    monkeypatch.setattr(supabase_db, "create_route", create)
+    monkeypatch.setattr(supabase_db, "list_routes", lambda auth: owned.get(auth.user_id, []))
+    a, b = AuthContext("a", ""), AuthContext("b", "")
+    for key in climbs.CATALOG:
+        assert client.get(f"/static/lab/{key}.json").status_code == 200
+        first = climbs.activity_route(key, a)
+        second = climbs.activity_route(key, b)
+        assert first.id != second.id
+        assert first.name == second.name and not first.is_public and not second.is_public
+        assert climbs.activity_route(key, a).id == first.id
+        assert climbs.activity_route(key, b).id == second.id

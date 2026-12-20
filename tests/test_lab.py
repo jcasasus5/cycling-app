@@ -138,7 +138,7 @@ def test_personal_3d_routes():
     subprocess.run(["node", "--input-type=module", "-e", """
       import assert from 'node:assert/strict';
       import {readFileSync} from 'node:fs';
-      import {climbs,climbFor,climbProfile,ridingSegment} from './climbs.js';
+      import {averageGrade,climbs,climbFor,climbProfile,ridingSegment} from './climbs.js';
       global.fetch = async url => ({ok:true,json:async()=>JSON.parse(readFileSync(url.split('/').pop()))});
       const summits = {angliru:1555,portalet:1793,navafria:1771,morcuera:1773,navacerrada:1856,aubisque:1708,blanque:1037};
       assert.equal(climbs.length,7);
@@ -153,6 +153,8 @@ def test_personal_3d_routes():
         assert.equal(climbFor({name:c.name,is_owner:true}),undefined);
         assert.equal(climbFor({original_image_path:'/static/lab/assets/'+c.id+'-preview.jpg'}),c);
         assert.equal(c.stats.distance_km,(points.length-1)/200);
+        const mean=(points.at(-1)[2]-points[0][2])/(10*c.stats.distance_km);
+        assert.equal(averageGrade(c),mean.toFixed(2).replace('.',',')+' %');
         assert.equal(c.stats.elevation_gain_m, Math.round(points.slice(1).reduce((sum,p,i)=>sum+Math.max(0,p[2]-points[i][2]),0)));
         assert.ok(Math.abs(points.at(-1)[2]-summits[c.id])<3);
         assert.ok(!('segments' in profile));

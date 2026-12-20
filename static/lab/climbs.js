@@ -101,6 +101,10 @@ export const climbs = [
     fr: true,
   },
 ];
+export function averageGrade(climb) {
+  return climb.stats.avg_grade_percent.toFixed(2).replace(".", ",") + " %";
+}
+
 export function climbFor(route) {
   return climbs.find(
     (c) =>

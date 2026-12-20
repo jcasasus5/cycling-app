@@ -2583,6 +2583,8 @@ input[type="checkbox"] {
   gap: 14px;
 }
 .fixed-card {
+  position: relative;
+  text-decoration: none;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2596,7 +2598,7 @@ input[type="checkbox"] {
   gap: 0;
 }
 .fixed-card img { width: 100%; height: 132px; object-fit: cover; }
-.fixed-card span { padding: 14px 15px 10px; }
+.fixed-card .climb-name { padding: 14px 15px 10px; }
 .fixed-card strong { display: block; font-size: 19px; }
 .fixed-card small { font-size: 13px; font-weight: 500; color: #536e65; }
 .fixed-card b { margin-top:auto; padding: 0 15px 16px; font-size: 14px; color: #0c715d; }
@@ -2625,7 +2627,7 @@ input[type="checkbox"] {
 @media (max-width: 640px) {
   .fixed-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap:10px; }
   .fixed-card img { height:100px; }
-  .fixed-card span { padding:10px; }
+  .fixed-card .climb-name { padding:10px; }
   .fixed-card strong { font-size:16px; }
   .fixed-card b { padding:0 10px 12px; font-size:12px; }
   .ride-controls { padding:12px; font-size:12px; }
@@ -2652,3 +2654,23 @@ input[type="checkbox"] {
   .training-hero:has(+ .training-layout .ride-view) button { padding: 8px; font-size: 13px; }
   .ride-controls > div { flex-wrap:wrap; }
 }
+
+.grade-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 5px 9px;
+  background: #0a312deb;
+  color: #e4ffa3;
+  font-size: 12px;
+  font-weight: 750;
+  border-radius: 20px;
+}
+.grade-summary { color: #496961; font-size: 13px; }
+.grade-summary strong { color: #106a58; }
+.guest-heading { display: flex; justify-content: space-between; align-items: center; }
+.guest-heading strong { font-size: 24px; letter-spacing: -.05em; }
+.guest-heading a, .explore-climbs { color: #106a58; font-weight: 700; }
+.explore-climbs { text-align: center; font-size: 14px; }
+.guest-climbs .fixed-card { border: 1px solid var(--line); }
+.guest-climbs .fixed-card:hover { border-color: var(--brand); }

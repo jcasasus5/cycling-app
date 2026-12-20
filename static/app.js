@@ -1,4 +1,4 @@
-import { climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=2";
+import { averageGrade, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=3";
 import { FtmsTrainer } from "./ftms-trainer.js";
 
 const app = document.querySelector("#app");
@@ -65,6 +65,10 @@ navButtons.forEach((button) => {
 
 await initialize();
 render();
+
+window.addEventListener("hashchange", () => {
+  if (state.config?.auth_enabled && !state.session) render();
+});
 
 async function initialize() {
   state.config = await fetch("/api/config").then((response) => response.json());
@@ -202,6 +206,13 @@ function render() {
     if (email) email.textContent = state.session?.user?.email || "";
   });
   if (state.config?.auth_enabled && !state.session) {
+    if (location.hash === "#3d" && state.authMode === "login") {
+      app.innerHTML = `<section class="page-section guest-climbs">
+        <div class="guest-heading"><strong>Climber</strong><a href="/">Iniciar sesión ↗</a></div>
+        ${renderClimbCatalog(true)}
+      </section>`;
+      return;
+    }
     app.innerHTML = renderAuth();
     if (state.busyText) app.insertAdjacentHTML("beforeend", renderBusyOverlay());
     bindAuthEvents();
@@ -262,6 +273,7 @@ function renderAuth() {
           <button class="primary auth-submit" type="submit">${recovering ? "Enviar enlace" : signingUp ? "Crear mi cuenta" : "Entrar a Climber"}</button>
         </form>
         ${state.authMessage ? `<p class="auth-message">${escapeHtml(state.authMessage)}</p>` : ""}
+        ${!recovering ? '<a class="explore-climbs" href="#3d">Explorar puertos 3D sin iniciar sesión ↗</a>' : ""}
         <div class="auth-links">
           <button data-action="toggle-auth">${signingUp || recovering ? "Volver a iniciar sesión" : "Crear una cuenta"}</button>
           ${!signingUp && !recovering ? `<button data-action="recover-password">He olvidado mi contraseña</button>` : ""}
@@ -458,6 +470,24 @@ function renderToast() {
   `;
 }
 
+function renderClimbCatalog(guest) {
+  return `<section class="route-section" aria-labelledby="fixed-climbs">
+    <header class="section-header"><div><span class="section-kicker">Recorridos fijos</span>
+      <h3 id="fixed-climbs">Puertos 3D <span class="route-count">${climbs.length}</span></h3>
+      <p>${guest ? "Prueba la demo o conecta tu rodillo. Inicia sesión para guardar tus entrenamientos." : "Explora la subida o entrena con el rodillo. Las sesiones se guardan en Actividades."}</p>
+    </div></header>
+    <div class="fixed-grid">${climbs.map(c => {
+      const content = `<img src="/static/lab/assets/${c.id}-preview.jpg" alt="">
+        <span class="grade-badge">Media ${averageGrade(c)}</span>
+        <span class="climb-name"><strong>${c.name}</strong><small>Desde ${c.from}</small></span>
+        <b>${c.stats.distance_km.toFixed(2)} km · +${c.stats.elevation_gain_m} m ↗</b>`;
+      return guest
+        ? `<a class="fixed-card" href="/static/lab/index.html?mode=${c.mode || c.id}">${content}</a>`
+        : `<button type="button" class="fixed-card" data-climb="${c.id}">${content}</button>`;
+    }).join("")}</div>
+  </section>`;
+}
+
 function renderRoutes() {
   const ownRoutes = state.routes.filter(route => route.is_owner && !climbFor(route));
   const publicRoutes = state.routes.filter((route) => !route.is_owner && route.is_public);
@@ -468,17 +498,7 @@ function renderRoutes() {
         <button data-library="3d" aria-pressed="${state.routes3D}">3D</button>
       </nav>
       ${state.routes3D ? `
-      <section class="route-section" aria-labelledby="fixed-climbs">
-        <header class="section-header"><div><span class="section-kicker">Recorridos fijos</span>
-          <h3 id="fixed-climbs">Puertos 3D <span class="route-count">${climbs.length}</span></h3>
-          <p>Explora la subida o entrena con el rodillo. Las sesiones se guardan en Actividades.</p></div></header>
-        <div class="fixed-grid">${climbs.map(c => `
-          <button type="button" class="fixed-card" data-climb="${c.id}">
-            <img src="/static/lab/assets/${c.id}-preview.jpg" alt="">
-            <span><strong>${c.name}</strong><small>Desde ${c.from}</small></span>
-            <b>${c.stats.distance_km.toFixed(2)} km · +${c.stats.elevation_gain_m} m ↗</b>
-          </button>`).join("")}</div>
-      </section>
+      ${renderClimbCatalog(false)}
       <a class="lab-more" href="/static/lab/index.html">Más experimentos en Climber Lab ↗</a>
       ` : `
       <header class="page-header page-hero routes-hero">
@@ -1520,6 +1540,7 @@ function renderClimb(route, t, cadence, power) {
     </div>
     <div class="ride-controls">
       <div><strong data-position></strong><span>${route.distance_km.toFixed(2)} km · +${climb.stats.elevation_gain_m} m</span></div>
+      <div class="grade-summary">Pendiente media del puerto <strong>${averageGrade(climb)}</strong></div>
       <div class="ride-profile"><canvas data-chart="training"></canvas>
         <input aria-label="Explorar el puerto en metros" type="range" min="0" max="${end}" step="5" value="${m}" ${t.running?"disabled":""}></div>
       <div>${stops.map(([d,label])=>`<button data-preview="${d}" ${t.running?"disabled":""}>${label}</button>`).join("")}</div>

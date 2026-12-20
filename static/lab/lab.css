@@ -318,3 +318,11 @@ nav[inert] {
   white-space: nowrap;
   font-weight: 650;
 }
+#meanGrade:not([hidden]) {
+  display: block;
+  margin-top: 6px;
+  color: #106a58;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: normal;
+}

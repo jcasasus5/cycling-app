@@ -1,10 +1,19 @@
-import { climbs, drawClimbProfile } from "./climbs.js?v=2";
+import { averageGrade, climbs, drawClimbProfile } from "./climbs.js?v=3";
 import { framing } from "./framing.js";
 import { FtmsTrainer } from "../ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
 let mode = new URLSearchParams(location.search).get("mode") || "alpine";
 const climb = climbs.find((c) => c.id === mode);
+const catalogEntry = climbs.find((c) => (c.mode || c.id) === mode);
+if (catalogEntry) {
+  const back = document.querySelector("header a");
+  back.href = "/#3d";
+  back.textContent = "← Puertos 3D";
+  $("meanGrade").textContent =
+    "Pendiente media · " + averageGrade(catalogEntry);
+  $("meanGrade").hidden = false;
+}
 const portalet = mode === "portalet",
   alpine = !!climb || portalet || mode === "alpine";
 const grimone = mode === "grimone";
