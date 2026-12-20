@@ -18,8 +18,8 @@ export function rider(parent, alpine = false) {
     group.add(o);
     return o;
   }
-  function oval(p, x, y, z, c) {
-    const o = shape(bike, new T.SphereGeometry(1, 24, 16), c, p);
+  function oval(p, x, y, z, c, parent = bike) {
+    const o = shape(parent, new T.SphereGeometry(1, 24, 16), c, p);
     o.scale.set(x, y, z);
     return o;
   }
@@ -138,28 +138,30 @@ export function rider(parent, alpine = false) {
     patch.material.map = new T.CanvasTexture(cloth);
     patch.material.map.colorSpace = T.SRGBColorSpace;
   }
-  bone(v(0, 1.43, -0.24), v(0, 1.55, -0.33), 0.077, skin);
-  oval(v(0, 1.56, -0.35), 0.098, 0.124, 0.116, skin);
-  oval(v(0, 1.62, -0.34), 0.123, 0.086, 0.164, carbon);
+  const neck = bone(null, null, 0.077, skin);
+  const head = new T.Group();
+  bike.add(head);
+  oval(v(), 0.098, 0.124, 0.116, skin, head);
+  oval(v(0, 0.06, 0.01), 0.123, 0.086, 0.164, carbon, head);
   for (let i = -2; i <= 2; i++)
     oval(
-      v(i * 0.043, 1.656 - i * i * 0.009, -0.34),
+      v(i * 0.043, 0.096 - i * i * 0.009, 0.01),
       0.019,
       0.067,
       0.166 - i * i * 0.01,
       shoe,
+      head,
     ).rotation.x = 0.12;
   const legs = [-1, 1].map((s) => {
     const axle = v(s * 0.055, 0.338, 0.5),
-      hand = v(0.21 * s, 0.95, -0.49),
-      elbow = v(0.25 * s, 1.16, -0.235);
+      hand = v(0.21 * s, 0.95, -0.49);
     bone(axle, hub, 0.012, carbon);
     bone(axle, seat, 0.011, carbon);
     bone(v(s * 0.036, 0.338, -0.51), bar, 0.017, carbon);
     bone(hand, v(0.21 * s, 0.82, -0.44), 0.022, carbon);
-    bone(v(0.165 * s, 1.42, -0.19), elbow, 0.072, orange, 0.047);
-    oval(elbow, 0.05, 0.052, 0.05, skin);
-    bone(elbow, hand, 0.047, skin, 0.03);
+    const upperArm = bone(null, null, 0.072, orange, 0.047);
+    const elbow = oval(v(), 0.05, 0.052, 0.05, skin);
+    const forearm = bone(null, null, 0.047, skin, 0.03);
     oval(hand, 0.04, 0.05, 0.065, carbon);
     const hip = v(s * 0.098, 1.04, 0.135),
       thigh = bone(null, null, 0.091, carbon, 0.062),
@@ -169,6 +171,16 @@ export function rider(parent, alpine = false) {
       foot = oval(v(), 0.05, 0.043, 0.125, shoe),
       crank = bone(null, null, 0.016, carbon);
     return (a) => {
+      // Bend the elbow back and slightly out, with both hands on the hoods.
+      const shoulder = v(s * 0.165, 0.18, 0)
+        .applyQuaternion(jersey.quaternion).add(jersey.position);
+      const reach = hand.clone().sub(shoulder);
+      const bend = v(s * 0.32, 0, 1).projectOnPlane(reach).normalize();
+      elbow.position.lerpVectors(shoulder, hand, 0.5).addScaledVector(
+        bend, Math.sqrt(Math.max(0, 0.325 ** 2 - reach.lengthSq() / 4)),
+      );
+      upperArm(shoulder, elbow.position);
+      forearm(elbow.position, hand);
       const ankle = v(
         s * 0.104,
         0.407 + s * 0.17 * Math.cos(a),
@@ -193,8 +205,17 @@ export function rider(parent, alpine = false) {
   return (phase, m, slope = 0) => {
     const effort = alpine ? Math.min(1, Math.max(0, slope) * 6) : 0;
     bike.rotation.z = (0.006 + effort * 0.018) * Math.sin(phase);
+    const tuck = T.MathUtils.smoothstep(-slope, 0, 0.075);
+    const lift = T.MathUtils.smoothstep(slope, 0, 0.16);
+    // Rotate around the hips and keep the gaze ahead even in a low tuck.
+    jersey.rotation.x = -0.83 - 0.41 * tuck + 0.16 * lift;
     jersey.rotation.z = -0.026 * effort * Math.sin(phase);
-    jersey.position.y = 1.29 + effort * 0.008 * Math.cos(2 * phase);
+    jersey.position.set(0, 0.3, 0).applyQuaternion(jersey.quaternion)
+      .add(v(0, 1.085 + effort * 0.008 * Math.cos(2 * phase), 0.16));
+    const collar = v(0, 0.23, 0).applyQuaternion(jersey.quaternion).add(jersey.position);
+    head.position.copy(collar).add(v(0, 0.12 - 0.04 * tuck, -0.105));
+    head.rotation.x = -0.12 * tuck;
+    neck(collar, head.position);
     legs.forEach((move) => move(phase));
     wheels.forEach((w) => (w.rotation.x = -m / 0.338));
   };

@@ -100,3 +100,29 @@ def test_personal_3d_routes():
         assert.equal(climbFor({name,is_owner:true}),undefined);
       }
     """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
+
+
+def test_camera_preserves_grade_and_rider_framing():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(["node", "--input-type=module", "-e", """
+      import assert from 'node:assert/strict';
+      import * as T from './three/three.module.min.js';
+      import {followRoad} from './alpine.js';
+      for (const aspect of [0.85, 2.2]) {
+        const camera = new T.PerspectiveCamera(47, aspect, 0.08, 18000);
+        const roadHeight = slope => {
+          const direction = new T.Vector3(0, slope, -1);
+          followRoad(camera, new T.Vector3(), direction, slope);
+          camera.updateMatrixWorld();
+          const rear = direction.clone().multiplyScalar(-0.5).project(camera);
+          assert.ok(Math.abs(rear.x) < 1e-6 && rear.y > -0.73);
+          return direction.multiplyScalar(20).project(camera).y;
+        };
+        const flat = roadHeight(0);
+        assert.ok(roadHeight(-0.07) < flat - 0.08);
+        assert.ok(roadHeight(0.07) > flat + 0.08);
+        assert.ok(roadHeight(0.228) < 0.9);
+      }
+    """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)

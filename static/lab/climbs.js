@@ -195,7 +195,7 @@ export function mountRide(slot, training, profile, cadence) {
       host.textContent =
         "3D no disponible. Puedes seguir entrenando con el perfil.";
   }
-  import("./alpine.js?v=6")
+  import("./alpine.js?v=7")
     .then(async ({ scene }) => {
       if (ride !== current) return;
       const weather = {

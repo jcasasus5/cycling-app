@@ -4,7 +4,7 @@ import {
   climbStops,
   climbProfile,
   drawClimbProfile,
-} from "./lab/climbs.js?v=4";
+} from "./lab/climbs.js?v=5";
 import { FtmsTrainer } from "./ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
@@ -223,7 +223,7 @@ async function startDemo(climb) {
   const host = $("sky");
   host.classList.add("preparing");
   try {
-    const { scene } = await import("./lab/alpine.js?v=6");
+    const { scene } = await import("./lab/alpine.js?v=7");
     draw = await scene(host, points, climb, $("weather"));
     painted = -1;
   } catch (error) {

@@ -1,4 +1,4 @@
-import { averageGrade, climbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=4";
+import { averageGrade, climbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=5";
 import { FtmsTrainer } from "./ftms-trainer.js";
 
 const app = document.querySelector("#app");

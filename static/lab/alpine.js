@@ -1,5 +1,5 @@
 import * as T from "./three/three.module.min.js";
-import { rider } from "./rider.js?v=2";
+import { rider } from "./rider.js?v=3";
 const V = (...a) => new T.Vector3(...a),
   up = V(0, 1, 0);
 const rand = (i) => Math.abs(Math.sin(i * 17.413) * 4327.91) % 1;
@@ -614,6 +614,21 @@ async function landscape(world, points, mode) {
   landmarks(world, data, project, at, forward, half, fr);
   return { at, forward, updateScenery, half, rows: data.rows };
 }
+// Keep the horizon nearly level. Following the full road pitch would
+// project a straight descent and a climb onto the same part of the screen.
+export function followRoad(camera, position, direction, slope) {
+  const heading = direction.clone().setY(0).normalize();
+  const descent = T.MathUtils.smoothstep(-slope, 0, 0.075);
+  const distance = 5.15 + 0.85 * descent + 0.45 * T.MathUtils.smoothstep(slope, 0.08, 0.22);
+  const height = 1.65 + 0.32 * descent;
+  camera.position.copy(position).addScaledVector(heading, -distance)
+    .addScaledVector(up, height);
+  // A small pitch correction keeps the road visible on very steep ramps.
+  const pitch = -0.086 + 0.18 * Math.atan(slope);
+  camera.lookAt(camera.position.clone().add(heading)
+    .addScaledVector(up, Math.tan(pitch)));
+}
+
 export async function scene(host, points, climb, weather) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
@@ -676,26 +691,21 @@ export async function scene(host, points, climb, weather) {
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
     }
-    const p = route ? route.at(m) : V(),
-      dir = route ? route.forward(m) : V(0, 0, -1);
-    route?.updateScenery(m);
+    const p = route.at(m), dir = route.forward(m);
+    route.updateScenery(m);
+    const right = dir.clone().cross(up).normalize();
+    p.addScaledVector(right, route.half(m) * 0.48);
     group.position.copy(p);
-    let look = dir;
-    if (route) {
-      const right = dir.clone().cross(up).normalize();
-      group.position.addScaledVector(right, route.half(m) * 0.48);
-      p.copy(group.position);
-      look = route
-        .at(m + 6)
-        .sub(route.at(m - 6))
-        .normalize();
-      const bend = route.forward(m - 2).cross(route.forward(m + 2)).y;
-      group.rotation.z = T.MathUtils.clamp(bend * 0.15, -0.115, 0.115);
-    }
+    const look = route.at(m + 6).sub(route.at(m - 6));
+    const bend = route.forward(m - 2).cross(route.forward(m + 2)).y;
+    group.rotation.z = T.MathUtils.clamp(bend * 0.15, -0.115, 0.115);
     group.rotation.order = "YXZ";
     group.rotation.y = Math.atan2(-dir.x, -dir.z);
     group.rotation.x = Math.asin(dir.y);
-    animate(phase, m, dir.y);
+    // Average over 12 m so the pose and camera ease through grade changes.
+    // Use travelled distance rather than the chord across a tight hairpin.
+    const slope = look.y / 12;
+    animate(phase, m, slope);
     sun.target.position.copy(p);
     const evening = weather?.value === "evening",
       mist = weather?.value === "mist";
@@ -710,16 +720,7 @@ export async function scene(host, points, climb, weather) {
       world.fog.density = mist ? 0.004 : evening ? 0.00042 : 0.00029;
       world.backgroundIntensity = mist ? 0.74 : evening ? 0.68 : 1;
     }
-    camera.position
-      .copy(p)
-      .addScaledVector(look, -5.15)
-      .addScaledVector(up, 1.65);
-    camera.lookAt(
-      p
-        .clone()
-        .addScaledVector(look, 3)
-        .addScaledVector(up, 0.95),
-    );
+    followRoad(camera, p, look, slope);
     renderer.render(world, camera);
   };
 }
