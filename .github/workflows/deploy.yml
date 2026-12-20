@@ -105,7 +105,7 @@ jobs:
         run: |
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
           vercel build --prod --token="$VERCEL_TOKEN"
-      - name: Check for static-only changes since the last production deployment
+      - name: Check for static or isolated video changes since the last production deployment
         id: changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -113,12 +113,13 @@ jobs:
           base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
           if [[ -n "$base" ]]; then
             git fetch --no-tags --depth=1 origin "$base"
-            if git diff --quiet "$base" HEAD -- . ':!static/' ':!tests/' ':!scripts/angliru.py' ':!scripts/lab_clip.py' ':!scripts/lab_grimone.py' ':!scripts/lab_terrain.py' ':!.github/workflows/deploy.yml'; then
-              echo "static_only=true" >> "$GITHUB_OUTPUT"
+            if git diff --quiet "$base" HEAD -- . ':!app/lab_video.py' ':!app/main.py' ':!static/' ':!tests/' ':!scripts/angliru.py' ':!scripts/lab_clip.py' ':!scripts/lab_grimone.py' ':!scripts/lab_terrain.py' ':!.github/workflows/deploy.yml' &&
+               git diff --quiet -I '^from app\.lab_video import router as lab_video_router$' -I '^app\.include_router[(]lab_video_router[)]$' "$base" HEAD -- app/main.py; then
+              echo "skip_migrations=true" >> "$GITHUB_OUTPUT"
             fi
           fi
       - name: Apply pending Supabase migrations
-        if: steps.changes.outputs.static_only != 'true'
+        if: steps.changes.outputs.skip_migrations != 'true'
         run: |
           supabase link --project-ref "$SUPABASE_PROJECT_ID"
           supabase db push --linked --skip-vault --dry-run

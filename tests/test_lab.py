@@ -73,3 +73,28 @@ def test_rider_follows_video_position_and_survives_seeks():
       assert.equal(contactOffset(.625,960,440),120);
       assert.equal(contactOffset(.625,390,360),80);
     """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
+
+
+def test_grimone_inline_ranges(monkeypatch):
+    from app import lab_video
+
+    client = TestClient(app)
+    url = "/api/lab/grimone.mp4"
+    size = lab_video.SIZE
+    assert client.head(url).headers["content-length"] == str(size)
+    assert lab_video.window("bytes=500-") == (500, 500 + lab_video.WINDOW - 1)
+
+    async def read(start, end):
+        assert (start, end) in [(0, 1), (size - 2, size - 1)]
+        return b"ab"
+
+    monkeypatch.setattr(lab_video, "read_window", read)
+    for value, start in [("bytes=0-1", 0), ("bytes=-2", size - 2)]:
+        response = client.get(url, headers={"Range": value})
+        assert response.status_code == 206
+        assert response.headers["content-type"] == "video/mp4"
+        assert response.headers["content-disposition"] == "inline"
+        assert response.headers["content-range"] == f"bytes {start}-{start+1}/{size}"
+        assert response.content == b"ab"
+    for value in ["bytes=4-1", "bytes=-0", f"bytes={size}-", "bytes=0-1,4-5"]:
+        assert client.get(url, headers={"Range": value}).status_code == 416

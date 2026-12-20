@@ -11,20 +11,31 @@ const title = grimone ? "Col de Grimone" : "Valdrôme";
 const film = $("film");
 let usingProfile = false;
 let waitingSince = null;
+const directVideo =
+  "https://github.com/jcasasus5/cycling-app/releases/download/lab-grimone-v1/grimone.mp4";
+const videoSource = grimone ? "/api/lab/grimone.mp4" : "assets/valdrome.mp4";
+let alternate = false;
 function videoError() {
-  if (sample) {
-    useProfile();
+  if (usingProfile) return;
+  if (grimone && sample && !alternate) {
+    alternate = true;
+    waitingSince = null;
+    film.src = directVideo;
+    if (running) playVideo();
     return;
   }
-  if (running) stop("Error de vídeo");
-  $("fallback").textContent =
-    "No se pudo abrir el vídeo. Prueba con MP4 H.264.";
+  if (running) stop("Vídeo en pausa");
+  $("fallback").textContent = sample
+    ? "No se pudo cargar el vídeo. Puedes reintentarlo o elegir 3D."
+    : "No se pudo abrir el vídeo. Prueba con MP4 H.264.";
+  $("retry").hidden = $("profileMode").hidden = !sample;
   controls();
 }
 
 async function useProfile() {
   if (usingProfile || !sample) return;
   usingProfile = true;
+  $("profileMode").hidden = true;
   film.pause();
   film.hidden = true;
   $("fallback").textContent =
@@ -38,8 +49,9 @@ async function useProfile() {
 function playVideo() {
   film.play().catch((error) => {
     if (error.name === "AbortError" || !running || usingProfile) return;
-    if (sample) useProfile();
-    else stop("El navegador bloqueó el vídeo");
+    if (error.name === "NotAllowedError") {
+      stop("Pulsa iniciar para autorizar el vídeo");
+    } else if (!film.error) videoError();
   });
 }
 document
@@ -64,9 +76,7 @@ if (sample) {
     author.nextSibling.textContent = " · Vídeo y GPS adaptados · ";
   }
   film.preload = grimone ? "metadata" : "auto";
-  film.src = grimone
-    ? "https://github.com/jcasasus5/cycling-app/releases/download/lab-grimone-v1/grimone.mp4"
-    : "assets/valdrome.mp4";
+  film.src = videoSource;
   document.querySelector("h1").textContent = title;
   document.querySelector(".title small").textContent = grimone
     ? "FRANCIA / DRÔME"
@@ -148,7 +158,7 @@ async function switchLocal(url) {
     const restoreVideo = usingProfile;
     usingProfile = false;
     film.hidden = false;
-    $("retry").hidden = true;
+    $("retry").hidden = $("profileMode").hidden = true;
     $("fallback").textContent = "";
     $("sky").style.opacity = "";
     $("rides").querySelector("[aria-current]")?.removeAttribute("aria-current");
@@ -204,6 +214,7 @@ function controls() {
     busy ||
     (videoMode && !sample && (!Number.isFinite(film.duration) || !!film.error));
   $("retry").disabled = running || busy;
+  $("profileMode").disabled = busy;
   document.querySelector("nav").inert = $("rides").inert =
     running || busy || bike.connected;
   $("upload").hidden = running || busy || bike.connected;
@@ -278,6 +289,7 @@ $("play").onclick = async () => {
     running = true;
     waitingSince = null;
     // Some mobile browsers defer even the metadata until a user gesture.
+    if (sample && !usingProfile && film.error) retryVideo();
     if (videoMode && !usingProfile && !bike.connected) playVideo();
     last = performance.now();
     ready();
@@ -354,14 +366,18 @@ film.onloadedmetadata = () => {
   painted = -1;
 };
 film.onerror = videoError;
-$("retry").onclick = () => {
-  usingProfile = false;
-  $("retry").hidden = true;
+$("profileMode").onclick = useProfile;
+$("retry").onclick = retryVideo;
+function retryVideo() {
+  const restore = usingProfile;
+  usingProfile = alternate = false;
+  waitingSince = null;
+  $("retry").hidden = $("profileMode").hidden = true;
   $("fallback").textContent = "";
   film.hidden = false;
-  film.load();
-  renderScene();
-};
+  film.src = videoSource;
+  if (restore) renderScene();
+}
 function syncFilm(speed) {
   if (!Number.isFinite(film.duration) || film.error) return;
   const i = Math.min(points.length - 2, Math.floor(m / 5));
@@ -420,8 +436,16 @@ function frame(now) {
   if (!buffering) m = Math.min(end, m + (speed * dt) / 3.6);
   if (running && buffering) {
     waitingSince ??= now;
-    if (now - waitingSince > 12000) useProfile();
-  } else waitingSince = null;
+    if (now - waitingSince > 12000 && $("profileMode").hidden) {
+      $("profileMode").hidden = false;
+      $("buffering").textContent = "El vídeo sigue cargando…";
+    }
+  } else {
+    waitingSince = null;
+    if (!film.error) $("profileMode").hidden = true;
+    if ($("buffering").textContent !== "Cargando vídeo…")
+      $("buffering").textContent = "Cargando vídeo…";
+  }
   if (videoMode && !usingProfile) syncFilm(speed);
   $("buffering").hidden =
     !sample || !!film.error || !buffering || (!running && !film.seeking);
@@ -494,4 +518,4 @@ async function renderScene() {
   }
 }
 if (film.error) videoError();
-else renderScene();
+renderScene();
