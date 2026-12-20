@@ -1,10 +1,12 @@
+import { climbs } from "./climbs.js";
 import { framing } from "./framing.js";
 import { FtmsTrainer } from "../ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
 let mode = new URLSearchParams(location.search).get("mode") || "alpine";
+const climb = climbs.find((c) => c.id === mode);
 const portalet = mode === "portalet",
-  alpine = portalet || mode === "alpine";
+  alpine = !!climb || portalet || mode === "alpine";
 const grimone = mode === "grimone";
 let sample = mode === "video" || grimone;
 const videoMode = sample || mode === "local";
@@ -56,6 +58,12 @@ function playVideo() {
     } else if (!film.error) videoError();
   });
 }
+if (climb) {
+  const link = document.createElement("a");
+  link.href = "?mode=" + mode;
+  link.textContent = climb.name + " 3D";
+  document.querySelector("nav").prepend(link);
+}
 document
   .querySelector(
     'nav a[href="?mode=' +
@@ -97,13 +105,24 @@ const road = sample
 if (sample && !road)
   $("fallback").textContent = "Sin trayectoria. Vista en primera persona.";
 $("weather").hidden = !alpine;
+if (climb) {
+  document.title = climb.name + " · Climber";
+  document.querySelector("h1").textContent = climb.name;
+  document.querySelector(".title small").textContent = climb.from.toUpperCase();
+}
 if (portalet) {
   document.title = "Portalet · Climber Lab";
   document.querySelector("h1").textContent = "Portalet";
   document.querySelector(".title small").textContent = "FRANCIA / LARUNS";
 }
 let points = await fetch(
-  sample ? route + ".json" : portalet ? "portalet.json" : "angliru.json",
+  climb
+    ? mode + ".json"
+    : sample
+      ? route + ".json"
+      : portalet
+        ? "portalet.json"
+        : "angliru.json",
 )
   .then((r) => r.json())
   .catch(() => null);
@@ -120,6 +139,13 @@ function configure() {
   );
   $("peak").dataset.m = peak * 5;
   $("seek").max = end;
+  if (climb) {
+    const buttons = document.querySelectorAll("[data-m]");
+    buttons[0].textContent = "Salida";
+    buttons[1].textContent = "Mitad";
+    buttons[1].dataset.m = Math.round(end / 10) * 5;
+    buttons[3].dataset.m = end - 300;
+  }
   if (portalet) {
     const buttons = document.querySelectorAll("[data-m]");
     [
@@ -533,13 +559,13 @@ async function renderScene() {
     const original = usingProfile || (!videoMode && !alpine);
     const module = original
       ? await import("./scene.js")
-      : await import("./alpine.js?v=3");
+      : await import("./alpine.js?v=4");
     if (version !== sceneVersion) return;
     const render = await module.scene(
       host,
       points,
       videoMode && !usingProfile,
-      portalet,
+      climb || portalet,
       $("weather"),
     );
     if (version !== sceneVersion) return;

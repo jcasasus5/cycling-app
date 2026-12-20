@@ -129,3 +129,37 @@ def test_portalet_and_mapped_scenery():
         if route == "portalet":
             assert rows[405][1] == -1 and rows[4872][1] == -2
             assert scene["water"] and [13965, "Gabas"] in scene["signs"]
+
+
+def test_personal_3d_routes():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(["node", "--input-type=module", "-e", """
+      import assert from 'node:assert/strict';
+      import {readFileSync} from 'node:fs';
+      import {climbs,climbFor,climbProfile,ridingSegment} from './climbs.js';
+      global.fetch = async url => ({ok:true,json:async()=>JSON.parse(readFileSync(url.split('/').pop()))});
+      const summits = {navafria:1771,morcuera:1773,navacerrada:1856,aubisque:1708,blanque:1037};
+      assert.equal(climbs.length,5);
+      for(const c of climbs){
+        const profile=await climbProfile(c);
+        const {points,draft}=profile;
+        const scene=JSON.parse(readFileSync(c.id+'-scene.json'));
+        assert.equal(points.length,scene.rows.length);
+        assert.equal(readFileSync('assets/'+c.id+'-terrain.bin').length,2*scene.grid[4]*scene.grid[5]);
+        assert.equal(readFileSync('assets/'+c.id+'-ridges.bin').length,360*400*2);
+        for(const suffix of ['ortho','preview'])assert.equal(readFileSync('assets/'+c.id+'-'+suffix+'.jpg')[0],255);
+        assert.equal(climbFor({...draft,is_owner:true}),c);
+        assert.equal(c.stats.distance_km,draft.distance_km);
+        assert.equal(c.stats.elevation_gain_m,Math.round(draft.elevation_gain_m));
+        assert.equal(climbFor({...draft,is_owner:false}),undefined);
+        assert.ok(Math.abs(draft.end_altitude_m-summits[c.id])<3);
+        assert.equal(draft.segments.at(-1).end_km,draft.distance_km);
+        assert.equal(ridingSegment({reconstruction:profile},1).grade_percent,points[200][3]);
+        assert.ok(points.every(p=>Math.abs(p[3])<17));
+      }
+      for(const name of ['Morcuera desde Rascafría','Navacerrada desde La Granja','Marie Blanque desde Bielle','Otro puerto']){
+        assert.equal(climbFor({name,is_owner:true}),undefined);
+      }
+    """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)

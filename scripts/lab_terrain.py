@@ -174,7 +174,7 @@ def aerial(xy):
     return rgb
 
 
-def lidar(xy):
+def lidar(xy, folder=src):
     # Spanish WMTS is shaded, not a floating-point canopy height model.
     x, y = xy.T
     pixels = (
@@ -185,7 +185,7 @@ def lidar(xy):
         * 256
     ).astype(int)
     rgb = np.zeros((len(x), 3))
-    for file in src.glob("tile*.png"):
+    for file in folder.glob("tile*.png"):
         key = list(map(int, file.stem[4:].split("-")))
         mask = (pixels // 256 == key).all(axis=1)
         u, v = (pixels[mask] % 256).T
@@ -194,14 +194,141 @@ def lidar(xy):
     return np.where((g >= r - 2) & (g - b > 10), np.clip((g - b - 6) * 0.8, 4, 18), 0)
 
 
-def scenery(fr):
-    name = "portalet" if fr else "angliru"
+# WGS84 bounds for the near DEM and orthophoto. The skyline extends 0.12°.
+boxes = dict(
+    navafria=(-3.85, 40.93, -3.77, 41.01),
+    morcuera=(-3.85, 40.79, -3.75, 40.86),
+    navacerrada=(-4.05, 40.62, -3.98, 40.81),
+    aubisque=(-0.45, 42.94, -0.31, 43.01),
+    blanque=(-0.63, 43.04, -0.49, 43.11),
+)
+cols = Path("/tmp/cols")
+
+
+def climb(name, fr):
+    w, s, e, t = boxes[name]
+
+    def source(ext):
+        return cols / (name + "." + ext)
+
     if fr:
-        path, width, level = portalet()
+        raw = np.fromfile(source("dem"), "<f4").reshape(2048, 3072)
+        canopy = np.fromfile(source("trees"), "<f4").reshape(raw.shape)
     else:
-        path = np.array(json.loads((lab / "angliru.json").read_text()))
-        level = np.zeros(len(path))
-    sample = terrain(path, fr)
+        files = (
+            [cols / "40.715,40.81.tif", cols / "40.62,40.715.tif"]
+            if name == "navacerrada"
+            else [source("tif")]
+        )
+        parts = []
+        for f in files:
+            with rasterio.open(f) as ds:
+                parts.append(ds.read(1))
+        raw = np.vstack(parts)
+        canopy = None
+
+    def sample(xy):
+        a, b = (xy - [w, t]).T
+        return map_coordinates(
+            raw,
+            [b * len(raw) / (s - t) - 0.5, a * raw.shape[1] / (e - w) - 0.5],
+            order=1,
+            output=float,
+        )
+
+    route = json.loads(source("route").read_text())["routes"][0]
+    line = route["geometry"]["coordinates"]
+    if name == "navacerrada":
+        line = line[line.index([-4.005816, 40.640592]) :]
+    x, y = np.array(line).T
+    dist = np.r_[0, Geod(ellps="WGS84").inv(x[:-1], y[:-1], x[1:], y[1:])[2].cumsum()]
+    steps = np.arange(0, dist[-1], 5)
+    xy = np.array(
+        [
+            gaussian_filter1d(np.interp(steps, dist, v), 0.72, mode="nearest")
+            for v in (x, y)
+        ]
+    ).T
+    z = sample(xy)
+    level = np.zeros(len(z))
+    width = np.full(len(z), 6.8 if name == "navacerrada" else 5.4)
+    if fr:
+        refs = ["D934", "D918"] if name == "aubisque" else ["D294"]
+        vertices = []
+        for feature in json.loads(source("troncon_de_route").read_text())["features"]:
+            p = feature["properties"]
+            if p["cpx_numero"] not in refs:
+                continue
+            for point in feature["geometry"]["coordinates"]:
+                vertices.append(
+                    [
+                        *point,
+                        p["largeur_de_chaussee"] or 5.5,
+                        int(p["position_par_rapport_au_sol"]),
+                    ]
+                )
+        v = np.array(vertices)
+        d, i = cKDTree(xy * scale).query(v[:, :2] * scale)
+        good = (d < 6) & (v[:, 4] >= 0) & (abs(v[:, 2] - z[i]) < 15)
+        order = np.argsort(i[good])
+        anchors = i[good][order]
+        nearest = np.interp(steps, steps[anchors], v[good, 2][order])
+        z = np.where(
+            cKDTree(steps[anchors, None]).query(steps[:, None])[0] < 50, nearest, z
+        )
+        width = np.interp(steps, steps[anchors], v[good, 3][order]).clip(4, 7.5)
+        level = v[cKDTree(v[:, :2] * scale).query(xy * scale)[1], 4]
+    h = gaussian_filter1d(
+        median_filter(z, 7, mode="nearest"),
+        12 if name == "aubisque" else 8 if fr else 6,
+        mode="nearest",
+    )
+    grade = np.gradient(h, 5) * 100
+    path = np.column_stack([xy.round(7), h.round(2), grade.round(1)])
+    print(
+        name,
+        steps[-1],
+        h[0],
+        h[-1],
+        np.diff(h).clip(0).sum(),
+        grade.min(),
+        grade.max(),
+        steps[grade.argmax()],
+    )
+    save(name + ".json", path.tolist())
+    nx, ny = (384, 1024) if name == "navacerrada" else (768, 512) if fr else (512, 512)
+    transform = rasterio.transform.from_bounds(w, s, e, t, nx, ny)
+    j, i = np.indices((ny, nx))
+    coords = np.stack(transform * (i + 0.5, j + 0.5), axis=-1)
+    mesh = sample(coords.reshape(-1, 2)).reshape(ny, nx)
+    carve(mesh, transform, path, 1, 1).tofile(lab / f"assets/{name}-terrain.bin")
+    lat, lon = np.mgrid[t + 0.12 : s - 0.12 : 400j, w - 0.12 : e + 0.12 : 360j]
+    ridge = np.zeros(lat.shape)
+    for year in [42, 43] if fr else [0]:
+        mask = lat.astype(int) == year if fr else np.ones_like(lat, bool)
+        with rasterio.open(src / f"{year}.tif" if fr else source("hill")) as ds:
+            a, b = ~ds.transform * (lon[mask], lat[mask])
+            ridge[mask] = map_coordinates(
+                ds.read(1), [b - 0.5, a - 0.5], order=1, mode="nearest"
+            )
+    ridge.astype("<i2").tofile(lab / f"assets/{name}-ridges.bin")
+    (lab / f"assets/{name}-ortho.jpg").write_bytes(source("jpg").read_bytes())
+    return path, width, level, sample, canopy, [w, t, e - w, t - s, nx, ny, 1, 1]
+
+
+def scenery(name):
+    fr = name in ("portalet", "aubisque", "blanque")
+    custom = name in boxes
+    grid = None
+    if custom:
+        path, width, level, sample, canopy, grid = climb(name, fr)
+    else:
+        if fr:
+            path, width, level = portalet()
+        else:
+            path = np.array(json.loads((lab / "angliru.json").read_text()))
+            level = np.zeros(len(path))
+        sample = terrain(path, fr)
     xy = path[:, :2]
     tree = cKDTree(xy * scale)
     tangent = np.gradient(xy * scale, axis=0)
@@ -210,7 +337,7 @@ def scenery(fr):
     def offset(x):
         return xy + right * x / scale
 
-    if not fr:
+    if name == "angliru":
         across = np.arange(-5, 5.1, 0.5)
         rgb = aerial(np.vstack([offset(d) for d in across])).reshape(len(across), -1, 3)
         pavement = (
@@ -239,7 +366,14 @@ def scenery(fr):
     width = gaussian_filter1d(width, 3)
     nodes = {}
     ways = {}
-    for file in ["p80", "p85", "p90", "p95"] if fr else ["aosm"]:
+    files = (
+        sorted(cols.glob(name + ".map*"))
+        if custom
+        else ["p80", "p85", "p90", "p95"]
+        if fr
+        else ["aosm"]
+    )
+    for file in files:
         for item in json.loads((src / file).read_text())["elements"]:
             if item["type"] == "node":
                 nodes[item["id"]] = item
@@ -276,10 +410,12 @@ def scenery(fr):
 
     road = LineString(xy * scale)
     if fr:
-        for i in features("batiment"):
+        for i in (
+            features(cols / (name + ".batiment")) if custom else features("batiment")
+        ):
             for poly in i["geometry"]["coordinates"]:
                 building(poly[0], i["properties"]["hauteur"])
-        for i in features("surface_hydrographique"):
+        for i in [] if custom else features("surface_hydrographique"):
             if i["properties"]["nature"] != "Retenue-barrage":
                 continue
             for poly in i["geometry"]["coordinates"]:
@@ -297,7 +433,11 @@ def scenery(fr):
     for item in ways.values():
         tags = item.get("tags", {})
         barrier = tags.get("barrier")
-        cover = tags.get("tunnel") if tags.get("ref") == "D 934" else None
+        cover = (
+            tags.get("tunnel")
+            if tags.get("ref") in ("D 934", "D 918", "D 294", "M-601", "M-637", "M-611")
+            else None
+        )
         if not (barrier or cover or (not fr and "building" in tags)):
             continue
         line = np.array([[nodes[n]["lon"], nodes[n]["lat"]] for n in item["nodes"]])
@@ -340,20 +480,26 @@ def scenery(fr):
     )
     urban = houses.query(xy * scale, k=2)[0][:, 1] < 34
     rows = [np.rint(width * 100), level]
-    if fr:
+    if fr and not custom:
         canopy = np.fromfile(src / "trees", "<f4").reshape(4096, 2048)
     for k, s in enumerate([-1, 1]):
         rise = gaussian_filter1d(sample(offset(s * 15)) - path[:, 2], 2)
         rows.extend([np.rint(rise * 10), walls[k]])
         for distance in [8, 17, 29]:
             coords = offset(s * distance)
-            if fr:
+            if fr and custom:
+                w, s, e, t = boxes[name]
+                a, b = (coords - [w, t]).T
+                height = canopy[
+                    (b * 2048 / (s - t)).astype(int), (a * 3072 / (e - w)).astype(int)
+                ]
+            elif fr:
                 a, b = (coords - [-0.46, 43]).T
                 height = canopy[
                     (b * (-4096 / 0.21)).astype(int), (a * 2048 / 0.1).astype(int)
                 ]
             else:
-                height = lidar(coords)
+                height = lidar(coords, cols if custom else src)
             height = np.where(
                 (height > 3)
                 & (tree.query(coords * scale)[0] > 5)
@@ -375,10 +521,18 @@ def scenery(fr):
     )
     save(
         name + "-scene.json",
-        dict(rows=data.tolist(), buildings=buildings, water=water, signs=signs),
+        dict(
+            rows=data.tolist(),
+            buildings=buildings,
+            water=water,
+            signs=signs,
+            **({"grid": grid} if grid else {}),
+        ),
     )
 
 
 if __name__ == "__main__":
-    scenery(True)
-    scenery(False)
+    import sys
+
+    for name in sys.argv[1:] or ["portalet", "angliru"]:
+        scenery(name)

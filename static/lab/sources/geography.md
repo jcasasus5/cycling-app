@@ -27,3 +27,9 @@ Ejecutar scripts/lab_terrain.py desde la raíz con los rásteres de scripts/angl
 - Copernicus GLO-30 N42W001 y N43W001 en 42.tif y 43.tif.
 - API OSM map.json en aosm (−5.95,43.215,−5.885,43.25) y p80, p85, p90, p95 (bandas de 0,05° desde 42,80 hasta 43,00, oeste −0,46 y este −0,37 excepto la última con este −0,41).
 - PNOA-MA OI.OrthoimageCoverage en aij.jpg, 3 × 2 teselas de 4000 × 4000 desde −5.95,43.215 hacia el este y norte, pasos 0,022° y 0,018°. WMTS wmts-mapa-lidar.idee.es/lidar EL.GridCoverageDSM, GoogleMapsCompatible nivel 16, tileX-Y.png para el corredor de 30 m.
+
+## Puertos de la biblioteca
+
+Navafría desde Lozoya (M-637), La Morcuera desde Miraflores (M-611), Navacerrada desde Collado Villalba (M-601), Aubisque desde Laruns (D934 y D918) y Marie Blanque desde Escot (D294). Ejes de OpenStreetMap vía OSRM. Se utilizan los mismos proveedores y licencias indicados arriba para cada país. En España las anchuras son aproximadas, 5,4 m en Navafría y Morcuera y 6,8 m en Navacerrada. En Francia se interpola la anchura de BD TOPO. Las cotas del terreno se complementan con cotas de carretera en Francia. La simulación interpola y suaviza las mediciones. Las pendientes locales pueden diferir de las reales.
+
+El generador admite como argumentos navafria, morcuera, navacerrada, aubisque y blanque. En /tmp/cols se usan los límites de boxes y el identificador de ruta seguido de .route (OSRM GeoJSON completo), .map0 y sucesivos (OSM map.json), .jpg (ortofoto), .tif (MDT05) y .hill (MDT25 ampliado 0,12°). En Navacerrada se divide el MDT05 por latitud en 40.62,40.715.tif y 40.715,40.81.tif. En Francia se usan .dem y .trees de 3072 × 2048 y los GeoJSON .troncon_de_route y .batiment. Se reutilizan las teselas de Copernicus de /tmp/ports. Los ficheros de escena contienen los parámetros de malla en grid y las mismas filas descritas arriba.

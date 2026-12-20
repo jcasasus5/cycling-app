@@ -1,3 +1,4 @@
+import { climbs, climbFor, climbProfile, ridingSegment, mountRide } from "./lab/climbs.js";
 import { FtmsTrainer } from "./ftms-trainer.js";
 
 const app = document.querySelector("#app");
@@ -223,6 +224,8 @@ function render() {
   if (state.busyText) app.insertAdjacentHTML("beforeend", renderBusyOverlay());
   if (state.message) app.insertAdjacentHTML("beforeend", renderToast());
 
+  mountRide(app.querySelector("[data-climb-stage]"), state.training, state.selectedRoute?.reconstruction,
+    () => Number(state.trainer.metrics.cadence_rpm) || 0);
   bindEvents();
   drawCharts();
 }
@@ -454,6 +457,7 @@ function renderToast() {
 
 function renderRoutes() {
   const ownRoutes = state.routes.filter((route) => route.is_owner);
+  const available = climbs.filter(c => !ownRoutes.some(route => climbFor(route) === c));
   const publicRoutes = state.routes.filter((route) => !route.is_owner && route.is_public);
   return `
     <section class="page-section routes-page">
@@ -475,6 +479,9 @@ function renderRoutes() {
           <div><span class="section-kicker">Tu biblioteca</span><h3 id="own-routes-title">Tus rutas <span class="route-count">${ownRoutes.length}</span></h3><p>Solo tú puedes editarlas o eliminarlas. Elige cuáles hacer públicas.</p></div>
         </header>
         <div class="grid-list">${ownRoutes.map(renderRouteCard).join("")}</div>
+        ${available.length ? `<div class="climb-library"><h4>Puertos 3D para añadir a tus rutas</h4>
+          ${available.map(c => `<div><strong>${c.name} · ${c.from}</strong>
+          <a href="/static/lab/index.html?mode=${c.id}">Probar demo</a><button data-add-climb="${c.id}">Añadir a mis rutas</button></div>`).join("")}</div>` : ""}
         ${ownRoutes.length ? "" : `<div class="empty-state"><strong>Aún no tienes rutas propias</strong><p>Crea una ruta o duplica una de la comunidad.</p><button class="primary" data-view-action="import">Crear ruta</button></div>`}
       </section>
       <section class="route-section public-routes" aria-labelledby="public-routes-title">
@@ -490,12 +497,15 @@ function renderRoutes() {
 }
 
 function renderRouteCard(route) {
+  const climb = climbFor(route);
+  const stats = climb?.stats ?? route;
   return `
     <article class="card route-card ${route.is_owner ? "owned" : "community"}" data-open-route="${route.id}" role="button" tabindex="0">
       <div class="route-card-visual" aria-hidden="true">
         <span class="route-symbol"><svg viewBox="0 0 32 32"><path d="M3 25 10 14l6 7 5-10 8 14"/><path d="M4 28h24"/></svg></span>
         <svg class="route-profile" viewBox="0 0 240 72" preserveAspectRatio="none"><path d="M0 63c22-3 31-21 50-20 17 1 23 13 39 9 20-5 27-36 48-33 14 2 20 26 36 25 24-2 30-30 67-34V72H0Z"/></svg>
-        <span class="route-ribbon">${route.max_grade_percent.toFixed(1)}% max</span>
+        ${climb ? `<img class="climb-preview" alt="" loading="lazy" src="/static/lab/assets/${climb.id}-preview.jpg">` : ""}
+        <span class="route-ribbon">${climb ? "3D · " + climb.from : stats.max_grade_percent.toFixed(1) + "% max"}</span>
       </div>
       <div class="card-top">
         <div>
@@ -506,10 +516,10 @@ function renderRouteCard(route) {
         <span class="card-arrow" aria-hidden="true">↗</span>
       </div>
       <div class="route-stats">
-        ${statPill("Distancia", `${route.distance_km.toFixed(2)} km`)}
-        ${statPill("Desnivel", `${Math.round(route.elevation_gain_m)} m+`)}
-        ${statPill("Media", `${route.avg_grade_percent.toFixed(1)}%`)}
-        ${statPill("Final", `${Math.round(route.end_altitude_m)} m`)}
+        ${statPill("Distancia", `${stats.distance_km.toFixed(2)} km`)}
+        ${statPill("Desnivel", `${Math.round(stats.elevation_gain_m)} m+`)}
+        ${statPill("Media", `${stats.avg_grade_percent.toFixed(1)}%`)}
+        ${statPill("Final", `${Math.round(stats.end_altitude_m)} m`)}
       </div>
     </article>
   `;
@@ -543,6 +553,8 @@ function renderImport() {
 
 function renderRouteModal() {
   const route = state.selectedRoute;
+  const climb = climbFor(route);
+  const stats = climb?.stats ?? route;
   return `
     <div class="modal-backdrop" data-action="close-route-modal">
       <section class="modal" role="dialog" aria-modal="true" aria-label="Detalle de ruta" data-modal-panel>
@@ -550,16 +562,18 @@ function renderRouteModal() {
           <div>
             <span class="eyebrow">Detalle de ruta</span>
             <h2>${escapeHtml(route.name)}</h2>
-            <p>${route.distance_km.toFixed(2)} km · ${Math.round(route.elevation_gain_m)} m+ · ${route.avg_grade_percent.toFixed(1)}% media · ${route.max_grade_percent.toFixed(1)}% máx.</p>
+            <p>${stats.distance_km.toFixed(2)} km · ${Math.round(stats.elevation_gain_m)} m+ · ${stats.avg_grade_percent.toFixed(1)}% media · ${stats.max_grade_percent.toFixed(1)}% máx.</p>
           </div>
           <div class="actions">
             <button data-action="duplicate-route">Duplicar</button>
             ${route.is_owner ? `<button data-action="delete-route">Eliminar</button>
             <button class="${state.routeDirty ? "" : "hidden"}" data-action="update-route">Guardar cambios</button>` : ""}
-            <button class="primary" data-action="start-training">Entrenar</button>
+            ${climb ? `<a href="/static/lab/index.html?mode=${climb.id}">Probar demo 3D</a><button data-original>Perfil guardado</button>` : ""}
+            <button class="primary" data-action="start-training">${climb ? "Entrenar en 3D" : "Entrenar"}</button>
             <button data-action="close-route-modal">Cerrar</button>
           </div>
         </header>
+        ${climb ? `<p class="notice">3D desde ${climb.from} · El rodillo sigue el perfil reconstruido cada 5 m. Los cambios del editor solo afectan al perfil guardado.</p>` : ""}
         ${renderRouteForm(state.draft, !route.is_owner)}
         <div class="chart-shell"><canvas class="chart" data-chart="selected"></canvas></div>
       </section>
@@ -605,7 +619,7 @@ function renderTraining() {
   if (!state.training) resetTraining();
   const t = state.training;
   syncTrainingFromTrainer();
-  const segment = getSegmentAtKm(route.segments, t.km);
+  const segment = trainingSegment(route, t.km);
   const realGrade = segment?.grade_percent ?? 0;
   const trainerGrade = applyTrainerGradeSettings(realGrade);
   const altitude = interpolateAltitude(segment, t.km, route.start_altitude_m);
@@ -632,6 +646,7 @@ function renderTraining() {
             <div class="progress-header"><span>${t.km.toFixed(2)} / ${route.distance_km.toFixed(2)} km</span><strong>${progress.toFixed(0)}%</strong></div>
             <div class="progress-track"><div class="progress-fill" style="--progress: ${progress}%"></div></div>
           </div>
+          ${route.reconstruction ? `<div class="ride-view"><div data-climb-stage></div><div class="ride-hud">${t.speed.toFixed(1)} km/h · ${cadence} rpm · ${power} W · ${realGrade.toFixed(1)}%</div></div>` : ""}
           <div class="chart-shell"><canvas class="chart" data-chart="training"></canvas></div>
           <div class="metrics">
             ${metric("Tiempo activo", formatSeconds(t.activeSeconds))}
@@ -712,6 +727,7 @@ function renderActivityModal() {
       <header class="page-header modal-header">
         <div><span class="eyebrow">Detalle de actividad</span><h2>${escapeHtml(activity.route_name)}</h2><p>${activity.status === "completed" ? "Completada" : "Parcial"} · ${activity.distance_km.toFixed(2)} km · ${formatSeconds(activity.active_seconds)}</p></div>
         <div class="actions">
+          ${activity.status === "partial" && climbFor(state.selectedRoute) ? '<button data-resume-climb>Continuar en 3D</button>' : ""}
           ${activity.status === "partial" && state.selectedRoute ? `<button class="primary" data-action="resume-activity">Continuar</button>` : ""}
           <button class="danger" data-action="delete-current-activity">Eliminar</button>
           <button data-action="close-activity-modal">Cerrar</button>
@@ -1192,12 +1208,19 @@ function bindEvents() {
   document.querySelector("[data-action='update-route']")?.addEventListener("click", updateRoute);
   document.querySelector("[data-action='duplicate-route']")?.addEventListener("click", duplicateRoute);
   document.querySelector("[data-action='delete-route']")?.addEventListener("click", deleteRoute);
-  document.querySelector("[data-action='start-training']")?.addEventListener("click", () => {
-    state.routeModalOpen = false;
-    state.activityModalOpen = false;
-    state.routeDirty = false;
-    setView("training");
-  });
+  document.querySelectorAll("[data-add-climb]").forEach(button => button.onclick = () =>
+    withLoading("Añadiendo puerto 3D…", async () => {
+      const climb = climbs.find(c => c.id === button.dataset.addClimb);
+      const { draft } = await climbProfile(climb);
+      const route = await api("/api/routes", { method: "POST", body: JSON.stringify(draft) });
+      state.routes.unshift(route);
+      state.selectedRoute = route;
+      state.draft = routeToDraft(route);
+      state.routeDirty = false;
+      state.routeModalOpen = true;
+    }));
+  document.querySelector("[data-original]")?.addEventListener("click", () => beginTraining(false));
+  document.querySelector("[data-action='start-training']")?.addEventListener("click", () => beginTraining(true));
   document.querySelectorAll("[data-action='close-route-modal']").forEach((el) => el.addEventListener("click", (event) => {
     if (event.currentTarget.classList.contains("modal-backdrop") && event.target.closest("[data-modal-panel]")) return;
     state.routeModalOpen = false;
@@ -1221,6 +1244,7 @@ function bindEvents() {
   }));
   document.querySelector("[data-action='save-partial']")?.addEventListener("click", () => saveActivity("partial"));
   document.querySelector("[data-action='save-completed']")?.addEventListener("click", () => saveActivity("completed"));
+  document.querySelector("[data-resume-climb]")?.addEventListener("click", () => beginTraining(true, state.selectedActivity));
   document.querySelector("[data-action='resume-activity']")?.addEventListener("click", resumeActivity);
   document.querySelector("[data-action='download-activity-tcx']")?.addEventListener("click", downloadActivityTcx);
   document.querySelector("[data-action='delete-current-activity']")?.addEventListener("click", async () => {
@@ -1461,6 +1485,30 @@ async function analyzeImage() {
   });
 }
 
+function beginTraining(use3D, partial = null) {
+  const route = state.selectedRoute;
+  const climb = use3D && climbFor(route);
+  function open(reconstruction) {
+    if (reconstruction) {
+      if (partial && partial.activity.distance_km >= reconstruction.draft.distance_km) {
+        throw Error("La actividad ya supera el final del recorrido 3D. Usa Continuar para seguir con el perfil guardado.");
+      }
+      const { name, is_public } = route;
+      state.selectedRoute = { ...route, ...reconstruction.draft, name, is_public, reconstruction };
+    }
+    state.resumeActivity = partial;
+    state.training = null;
+    state.activityModalOpen = state.routeModalOpen = state.routeDirty = false;
+    setView("training");
+  }
+  if (!climb) return open();
+  return withLoading("Cargando perfil 3D…", async () => open(await climbProfile(climb)));
+}
+
+function trainingSegment(route, km) {
+  return route.reconstruction ? ridingSegment(route, km) : getSegmentAtKm(route.segments, km);
+}
+
 function resetTraining() {
   if (state.resumeActivity) {
     const activity = state.resumeActivity.activity;
@@ -1685,7 +1733,7 @@ async function tickTraining() {
   const t = state.training;
   syncTrainingFromTrainer();
   const paused = !hasLiveTrainerData() || t.speed <= 0.2;
-  const segment = getSegmentAtKm(route.segments, t.km);
+  const segment = trainingSegment(route, t.km);
   const grade = applyTrainerGradeSettings(segment?.grade_percent ?? 0);
   const altitude = interpolateAltitude(segment, t.km, route.start_altitude_m);
   await sendCurrentGradeToTrainer();
@@ -1730,7 +1778,7 @@ async function sendCurrentGradeToTrainer(force = false) {
   if (!trainerClient?.connected || !state.selectedRoute || !state.training) return;
   if (state.trainer.features?.simulationParameters === false) return;
   if (gradeCommandPending) return;
-  const segment = getSegmentAtKm(state.selectedRoute.segments, state.training.km);
+  const segment = trainingSegment(state.selectedRoute, state.training.km);
   const grade = applyTrainerGradeSettings(segment?.grade_percent ?? 0);
   gradeCommandPending = true;
   try {

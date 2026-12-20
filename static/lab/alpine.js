@@ -42,7 +42,7 @@ function canopy() {
 }
 
 // Derive the downhill side from the terrain beyond the road cut.
-function roadside(world, route, at, forward, rock, data, half, fr) {
+function roadside(world, route, at, forward, rock, data, half, label) {
   const box = new T.BoxGeometry();
   const stone = new T.DodecahedronGeometry(1, 1);
   // Perturb matching vertices equally, keeping each stone watertight.
@@ -108,7 +108,7 @@ function roadside(world, route, at, forward, rock, data, half, fr) {
     ctx.fillRect(6, 63, 212, 187);
     ctx.textAlign = "center";
     ctx.font = "bold 34px system-ui";
-    ctx.fillText(fr ? "PORTALET" : "ANGLIRU", 112, 45, 208);
+    ctx.fillText(label, 112, 45, 208);
     ctx.fillStyle = "#183938";
     ctx.font = "bold 70px system-ui";
     ctx.fillText(d / 1000 + " km", 112, 147);
@@ -290,8 +290,11 @@ function roadside(world, route, at, forward, rock, data, half, fr) {
   };
 }
 
-async function landscape(world, points, fr) {
-  const prefix = fr ? "portalet-" : "";
+async function landscape(world, points, mode) {
+  const climb = typeof mode === "object" ? mode : null;
+  const fr = climb ? climb.fr : mode;
+  const id = climb?.id || (fr ? "portalet" : "angliru");
+  const prefix = id === "angliru" ? "" : id + "-";
   const loader = new T.TextureLoader();
   const [grass, asphalt, sky, rock, ortho, buffer, ridges, data] =
     await Promise.all([
@@ -300,14 +303,14 @@ async function landscape(world, points, fr) {
         "aerial_asphalt_01",
         "sky",
         "rock_face_03",
-        fr ? "portalet-ortho" : "angliru-pnoa",
-      ].map((name) => loader.loadAsync("assets/" + name + ".jpg")),
+        prefix ? prefix + "ortho" : "angliru-pnoa",
+      ].map((name) => loader.loadAsync("/static/lab/assets/" + name + ".jpg")),
       ...["terrain", "ridges"].map((name) =>
-        fetch("assets/" + prefix + name + ".bin").then((r) => r.arrayBuffer()),
+        fetch("/static/lab/assets/" + prefix + name + ".bin").then((r) =>
+          r.arrayBuffer(),
+        ),
       ),
-      fetch((fr ? "portalet" : "angliru") + "-scene.json").then((r) =>
-        r.json(),
-      ),
+      fetch("/static/lab/" + id + "-scene.json").then((r) => r.json()),
     ]);
   for (const tex of [grass, asphalt, sky, rock, ortho]) {
     tex.colorSpace = T.SRGBColorSpace;
@@ -346,9 +349,11 @@ async function landscape(world, points, fr) {
     return o.material;
   }
   const heights = new Int16Array(buffer);
-  const [west, north, width, height, nx, ny, stride, step] = fr
-    ? [-0.46, 43, 0.1, 0.21, 512, 1024, 1, 4]
-    : [-5.96, 43.26, 0.08, 0.05, 888, 555, 2, 2];
+  const [west, north, width, height, nx, ny, stride, step] =
+    data.grid ||
+    (fr
+      ? [-0.46, 43, 0.1, 0.21, 512, 1024, 1, 4]
+      : [-5.96, 43.26, 0.08, 0.05, 888, 555, 2, 2]);
   if (heights.length !== nx * ny || data.rows.length !== points.length)
     throw Error("Datos incompletos");
   const positions = [],
@@ -426,16 +431,20 @@ async function landscape(world, points, fr) {
     far = [],
     farUV = [],
     triangles = [],
-    count = fr ? 360 : 296;
-  for (let j = 0; j < (fr ? 400 : 185); j++)
+    count = climb || fr ? 360 : 296;
+  for (let j = 0; j < (climb || fr ? 400 : 185); j++)
     for (let i = 0; i < count; i++) {
       const k = j * count + i,
-        lon = fr
-          ? -0.61 + (0.4 * i) / 359
-          : -6.12 + ((6 * i + 0.5) * 0.4) / 1776,
-        lat = fr
-          ? 43.09 - (0.4 * j) / 399
-          : 43.36 - ((6 * j + 0.5) * 0.25) / 1110;
+        lon = climb
+          ? west - 0.12 + ((width + 0.24) * i) / 359
+          : fr
+            ? -0.61 + (0.4 * i) / 359
+            : -6.12 + ((6 * i + 0.5) * 0.4) / 1776,
+        lat = climb
+          ? north + 0.12 - ((height + 0.24) * j) / 399
+          : fr
+            ? 43.09 - (0.4 * j) / 399
+            : 43.36 - ((6 * j + 0.5) * 0.25) / 1110;
       const inside = Math.min(
         (lon - west) * 81200,
         (west + width - lon) * 81200,
@@ -473,11 +482,13 @@ async function landscape(world, points, fr) {
     rock,
     data,
     half,
-    fr,
+    (climb?.name || id).toUpperCase(),
   );
   // Extend and taper the verge into the sampled terrain.
   for (const [a, b, map, color, height] of [
-    ...(fr ? [[-0.06, 0.06, null, 0xeee9d9, 0.022]] : []),
+    ...(fr || climb?.id === "navacerrada"
+      ? [[-0.06, 0.06, null, 0xeee9d9, 0.022]]
+      : []),
     [-10, -3, grass, 0xb7d79a, 0],
     [-3, -2.85, rock, 0xb7ac94, 0],
     [2.85, 3, rock, 0xb7ac94, 0],
