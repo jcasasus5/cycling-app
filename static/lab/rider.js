@@ -165,7 +165,7 @@ export function rider(parent) {
     };
   });
   return (phase, m) => {
-    bike.rotation.z = 0.018 * Math.sin(phase);
+    bike.rotation.z = 0.006 * Math.sin(phase);
     legs.forEach((move) => move(phase));
     wheels.forEach((w) => (w.rotation.x = -m / 0.338));
   };

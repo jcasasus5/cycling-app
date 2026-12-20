@@ -1,3 +1,4 @@
+import { framing } from "./framing.js";
 import { FtmsTrainer } from "../ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
@@ -85,6 +86,8 @@ async function switchLocal(url) {
     if (!r.ok) throw Error("No se pudo cargar el Angliru");
     points = await r.json();
     sample = false;
+    film.style.transform = "";
+    film.style.objectPosition = "";
     mode = "local";
     document.title = "Angliru · Climber Lab";
     m = 0;
@@ -307,6 +310,19 @@ function syncFilm(speed) {
       });
   }
 }
+// Pan the recording instead of sliding the avatar across the screen.
+// Align the original image and the extra crop around the same road point.
+let filmTime = -1;
+let heading = 0;
+function alignRoad(seconds) {
+  const view = framing(seconds);
+  const zoom = 1.28;
+  film.style.objectPosition = view.center * 100 + "% 75%";
+  film.style.transform =
+    "translateX(" + (0.5 - view.center) * zoom * 100 + "%) scale(" + zoom + ")";
+  heading = view.heading;
+  filmTime = seconds;
+}
 function frame(now) {
   const dt = Math.min(1, Math.max(0, (now - last) / 1000));
   last = now;
@@ -339,9 +355,11 @@ function frame(now) {
   $("speed").textContent = speed.toFixed(1);
   $("rpm").textContent = Math.round(rpm);
   $("watts").textContent = running && live ? (data.power_w ?? "—") : "—";
-  if (draw && (running || painted !== m)) {
+  const newFrame = sample && !film.seeking && filmTime !== film.currentTime;
+  if (newFrame) alignRoad(film.currentTime);
+  if (draw && (running || painted !== m || newFrame)) {
     try {
-      draw(m, phase);
+      draw(m, phase, sample ? heading : 0);
     } catch (error) {
       draw = null;
       $("fallback").textContent =

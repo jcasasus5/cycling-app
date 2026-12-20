@@ -244,7 +244,7 @@ export async function scene(host, points, video) {
     world.add(plane);
   }
   let width, height;
-  return (m, phase) => {
+  return (m, phase, heading = 0) => {
     if (width !== host.clientWidth || height !== host.clientHeight) {
       width = host.clientWidth;
       height = host.clientHeight;
@@ -258,6 +258,11 @@ export async function scene(host, points, video) {
     group.rotation.order = "YXZ";
     group.rotation.y = Math.atan2(-dir.x, -dir.z);
     group.rotation.x = Math.asin(dir.y);
+    if (video) {
+      // Pivot around the back wheel, keeping its contact patch stationary.
+      group.rotation.y = -heading;
+      group.position.x = 0.5 * Math.sin(heading);
+    }
     animate(phase, m);
     sun.target.position.copy(p);
     sun.position.copy(p).add(V(-18, 26, -9));

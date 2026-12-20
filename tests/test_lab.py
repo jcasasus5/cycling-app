@@ -33,3 +33,22 @@ def test_lab_comparison_assets_and_video_timing():
     chunk = client.get(base + "assets/valdrome.mp4", headers={"Range": "bytes=0-31"})
     assert chunk.status_code == 206
     assert chunk.content[4:8] == b"ftyp"
+
+
+def test_valdrome_framing_keeps_video_inside_stage():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(["node", "--input-type=module", "-e", """
+      import assert from 'node:assert/strict';
+      import { framing } from './framing.js';
+      let last = framing(0);
+      for (let frame = 0; frame <= 2250; frame++) {
+        const view = framing(frame / 25);
+        assert(Math.abs(view.center - .5) * 1.28 <= .14);
+        assert(Math.abs(view.center - last.center) < .002);
+        assert(Math.abs(view.heading) < .2);
+        last = view;
+      }
+      assert(framing(20).heading < 0 && framing(74).heading > 0);
+    """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
