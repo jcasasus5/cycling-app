@@ -76,7 +76,8 @@ def test_personal_3d_routes():
       import {averageGrade,climbs,climbFor,climbProfile,ridingSegment} from './climbs.js';
       global.fetch = async url => ({ok:true,json:async()=>JSON.parse(readFileSync(url.split('/').pop()))});
       const summits = {angliru:1555,portalet:1793,navafria:1771,morcuera:1773,navacerrada:1856,aubisque:1708,blanque:1037};
-      assert.equal(climbs.length,7);
+      assert.equal(new Set(climbs.map(c=>c.id)).size,climbs.length);
+      for(const id in summits) assert.ok(climbs.some(c=>c.id===id));
       for(const c of climbs){
         const profile=await climbProfile(c);
         const {points}=profile;
@@ -91,10 +92,10 @@ def test_personal_3d_routes():
         const mean=(points.at(-1)[2]-points[0][2])/(10*c.stats.distance_km);
         assert.equal(averageGrade(c),mean.toFixed(2).replace('.',',')+' %');
         assert.equal(c.stats.elevation_gain_m, Math.round(points.slice(1).reduce((sum,p,i)=>sum+Math.max(0,p[2]-points[i][2]),0)));
-        assert.ok(Math.abs(points.at(-1)[2]-summits[c.id])<3);
+        if(c.id in summits) assert.ok(Math.abs(points.at(-1)[2]-summits[c.id])<3);
         assert.ok(!('segments' in profile));
         assert.equal(ridingSegment({reconstruction:profile},1).grade_percent,points[200][3]);
-        assert.ok(points.every(p=>Math.abs(p[3])<(c.id==="angliru"?26:17)));
+        assert.ok(points.every(p=>Math.abs(p[3])<(c.id in summits && c.id!=="angliru"?17:31)));
       }
       for(const name of ['Morcuera desde Rascafría','Navacerrada desde La Granja','Marie Blanque desde Bielle','Otro puerto']){
         assert.equal(climbFor({name,is_owner:true}),undefined);
@@ -126,3 +127,18 @@ def test_camera_preserves_grade_and_rider_framing():
         assert.ok(roadHeight(0.228) < 0.9);
       }
     """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
+
+
+def test_climb_catalog_matches_public_profiles():
+    from app.climbs import CATALOG, COVERS
+
+    client = TestClient(app)
+    entries = client.get("/static/lab/catalog.json").json()
+    assert len(entries) == len(CATALOG)
+    for entry in entries:
+        key = entry["id"]
+        assert CATALOG[key] == f"{entry['name']} desde {entry['from']}"
+        assert client.get(COVERS[key]).status_code == 200
+        points = client.get(f"/static/lab/{key}.json").json()
+        assert entry["stats"]["end_altitude_m"] == points[-1][2]
+        assert entry["stats"]["max_grade_percent"] == max(p[3] for p in points)

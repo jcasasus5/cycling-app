@@ -15,14 +15,10 @@ from app.auth import AuthContext, auth_enabled, require_user
 from app.models import Route, RouteCreate, RouteSegmentBase
 
 router = APIRouter()
+LAB = Path(__file__).resolve().parents[1] / "static" / "lab"
 CATALOG = {
-    "angliru": "Angliru desde La Vega",
-    "portalet": "Portalet desde Laruns",
-    "navafria": "Navafría desde Lozoya",
-    "morcuera": "La Morcuera desde Miraflores de la Sierra",
-    "navacerrada": "Navacerrada desde Collado Villalba",
-    "aubisque": "Aubisque desde Laruns",
-    "blanque": "Marie Blanque desde Escot",
+    item["id"]: f"{item['name']} desde {item['from']}"
+    for item in json.loads((LAB / "catalog.json").read_text(encoding="utf-8"))
 }
 COVERS = {key: f"/static/lab/assets/{key}-preview.jpg" for key in CATALOG}
 
@@ -45,7 +41,7 @@ def activity_route(key: str, auth: AuthContext = Depends(require_user)) -> Route
         if route.is_owner and route.original_image_path == COVERS[key]:
             return route
 
-    path = Path(__file__).resolve().parents[1] / "static" / "lab" / f"{key}.json"
+    path = LAB / f"{key}.json"
     points = json.loads(path.read_text())
     heights = [p[2] for p in points]
     distance = (len(points) - 1) / 200

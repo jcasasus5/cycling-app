@@ -111,6 +111,25 @@ http://127.0.0.1:8000
 5. Inicia el entrenamiento.
 6. Guarda parcial, termina manualmente o deja que se complete al llegar al final.
 
+## Generar un puerto 3D
+
+Con **uv** y **Google Chrome** instalados, abre **Generar puerto 3D.command** en macOS o ejecuta `uv run scripts/puertos.py` en la raíz del proyecto. Introduce el nombre, la salida, la cima y el país. El asistente descarga los datos, calcula la altimetría cada 5 m, construye el paisaje y abre una demo local. Al cerrar Chrome, escribe `aprobar` para incorporar el puerto al catálogo local o pulsa Intro para mantener el borrador.
+
+También puedes ejecutar las fases por separado.
+
+```sh
+uv run scripts/puertos.py generar Canencia "Miraflores de la Sierra" "Puerto de Canencia"
+uv run scripts/puertos.py generar Soulor Arrens-Marsous "Col du Soulor" --pais fr
+uv run scripts/puertos.py revisar canencia
+uv run scripts/puertos.py aprobar canencia
+```
+
+- La cobertura depende de los servicios cartográficos de España peninsular y Francia continental. Elige puntos dentro de un solo país. Los nombres se resuelven con Nominatim y se utiliza la primera coincidencia. El trazado de carretera de OSRM puede incluir accesos urbanos o vías inadecuadas para ciclismo. Comprueba las calles, los extremos y las pendientes antes de aprobar.
+- Para precisar el trazado usa `--via` tantas veces como necesites. También puedes indicar coordenadas en orden longitud,latitud. Para valores negativos usa `--via=-3.76,40.82` o separa las opciones de los tres argumentos con `--`. Por ejemplo, `uv run scripts/puertos.py generar --id canencia-sur --desde Miraflores -- Canencia -3.76672,40.81375 -3.76379,40.86888`.
+- El borrador, la portada, el origen de la ruta y las descargas se conservan en `data/puertos/<id>/`, fuera de Git. Repite el comando para reutilizar las descargas. Para cambiar el trazado usa otro `--id`. Evita los lotes masivos con los servicios públicos.
+- Aprobar añade los seis archivos del puerto a `static/lab/` y actualiza `catalog.json`, compartido por la web y la API. No modifica la base de datos. Para hacerlo público se debe desplegar el cambio con el flujo habitual. Los usuarios de la web solo ven los recorridos publicados.
+- [Fuentes y precisión de los modelos](static/lab/sources/geography.md).
+
 ## Puertos 3D y rutas personales
 
 Al entrar en **Rutas** aparece el catálogo 3D. Despliega **Mis rutas** para crear, editar, duplicar o eliminar tus propios recorridos. Cada copia conserva sus segmentos y se puede modificar de forma independiente.

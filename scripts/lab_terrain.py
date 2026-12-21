@@ -1,4 +1,4 @@
-"""Build the two Lab landscapes. Input sources and grid conventions in static/lab/sources/geography.md."""
+"""Build 3D landscapes. Input sources and grid conventions in static/lab/sources/geography.md."""
 
 import rasterio
 from scipy.spatial import cKDTree
@@ -205,7 +205,7 @@ boxes = dict(
 cols = Path("/tmp/cols")
 
 
-def climb(name, fr):
+def climb(name, fr, automatic=False):
     w, s, e, t = boxes[name]
 
     def source(ext):
@@ -217,7 +217,7 @@ def climb(name, fr):
     else:
         files = (
             [cols / "40.715,40.81.tif", cols / "40.62,40.715.tif"]
-            if name == "navacerrada"
+            if name == "navacerrada" and not automatic
             else [source("tif")]
         )
         parts = []
@@ -238,7 +238,7 @@ def climb(name, fr):
 
     route = json.loads(source("route").read_text())["routes"][0]
     line = route["geometry"]["coordinates"]
-    if name == "navacerrada":
+    if name == "navacerrada" and not automatic:
         line = line[line.index([-4.005816, 40.640592]) :]
     x, y = np.array(line).T
     dist = np.r_[0, Geod(ellps="WGS84").inv(x[:-1], y[:-1], x[1:], y[1:])[2].cumsum()]
@@ -257,7 +257,7 @@ def climb(name, fr):
         vertices = []
         for feature in json.loads(source("troncon_de_route").read_text())["features"]:
             p = feature["properties"]
-            if p["cpx_numero"] not in refs:
+            if not automatic and p["cpx_numero"] not in refs:
                 continue
             for point in feature["geometry"]["coordinates"]:
                 vertices.append(
@@ -267,9 +267,12 @@ def climb(name, fr):
                         int(p["position_par_rapport_au_sol"]),
                     ]
                 )
-        v = np.array(vertices)
+        v = np.array(vertices, dtype=float).reshape(-1, 5)
+        v = v[np.isfinite(v).all(axis=1)]
         d, i = cKDTree(xy * scale).query(v[:, :2] * scale)
         good = (d < 6) & (v[:, 4] >= 0) & (abs(v[:, 2] - z[i]) < 15)
+        if not good.any():
+            raise ValueError("No hay puntos de carretera válidos en BD TOPO")
         order = np.argsort(i[good])
         anchors = i[good][order]
         nearest = np.interp(steps, steps[anchors], v[good, 2][order])
@@ -304,7 +307,15 @@ def climb(name, fr):
     carve(mesh, transform, path, 1, 1).tofile(lab / f"assets/{name}-terrain.bin")
     lat, lon = np.mgrid[t + 0.12 : s - 0.12 : 400j, w - 0.12 : e + 0.12 : 360j]
     ridge = np.zeros(lat.shape)
-    for year in [42, 43] if fr else [0]:
+    if automatic and fr:
+        for tile in cols.glob("*_*.tif"):
+            with rasterio.open(tile) as ds:
+                a, b = ~ds.transform * (lon, lat)
+                mask = (a >= 0) & (b >= 0) & (a < ds.width) & (b < ds.height)
+                ridge[mask] = map_coordinates(
+                    ds.read(1), [b[mask] - 0.5, a[mask] - 0.5], order=1, mode="nearest"
+                )
+    for year in ([] if automatic else [42, 43]) if fr else [0]:
         mask = lat.astype(int) == year if fr else np.ones_like(lat, bool)
         with rasterio.open(src / f"{year}.tif" if fr else source("hill")) as ds:
             a, b = ~ds.transform * (lon[mask], lat[mask])
@@ -316,12 +327,14 @@ def climb(name, fr):
     return path, width, level, sample, canopy, [w, t, e - w, t - s, nx, ny, 1, 1]
 
 
-def scenery(name):
-    fr = name in ("portalet", "aubisque", "blanque")
+def scenery(name, country=None):
+    fr = country == "fr" if country else name in ("portalet", "aubisque", "blanque")
     custom = name in boxes
     grid = None
     if custom:
-        path, width, level, sample, canopy, grid = climb(name, fr)
+        path, width, level, sample, canopy, grid = climb(
+            name, fr, automatic=bool(country)
+        )
     else:
         if fr:
             path, width, level = portalet()
@@ -435,7 +448,8 @@ def scenery(name):
         barrier = tags.get("barrier")
         cover = (
             tags.get("tunnel")
-            if tags.get("ref") in ("D 934", "D 918", "D 294", "M-601", "M-637", "M-611")
+            if (country and tags.get("highway"))
+            or tags.get("ref") in ("D 934", "D 918", "D 294", "M-601", "M-637", "M-611")
             else None
         )
         if not (barrier or cover or (not fr and "building" in tags)):
@@ -476,17 +490,18 @@ def scenery(name):
         if dist < 7:
             signs.append([int(i) * 5, label])
     houses = cKDTree(
-        np.array([np.mean(ring, axis=0) for _, _, ring in buildings]) * scale
+        np.array([np.mean(ring, axis=0) for _, _, ring in buildings]).reshape(-1, 2)
+        * scale
     )
     urban = houses.query(xy * scale, k=2)[0][:, 1] < 34
     rows = [np.rint(width * 100), level]
     if fr and not custom:
         canopy = np.fromfile(src / "trees", "<f4").reshape(4096, 2048)
-    for k, s in enumerate([-1, 1]):
-        rise = gaussian_filter1d(sample(offset(s * 15)) - path[:, 2], 2)
+    for k, side in enumerate([-1, 1]):
+        rise = gaussian_filter1d(sample(offset(side * 15)) - path[:, 2], 2)
         rows.extend([np.rint(rise * 10), walls[k]])
         for distance in [8, 17, 29]:
-            coords = offset(s * distance)
+            coords = offset(side * distance)
             if fr and custom:
                 w, s, e, t = boxes[name]
                 a, b = (coords - [w, t]).T
