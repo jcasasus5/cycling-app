@@ -417,7 +417,7 @@ def update_settings(settings: AppSettingsUpdate | AppSettings) -> AppSettings:
     elif settings.openai_api_key.strip():
         api_key = settings.openai_api_key.strip()
     values = {
-        **settings.model_dump(exclude={"clear_openai_api_key", "openai_api_key_configured"}),
+        **settings.model_dump(exclude={"clear_openai_api_key", "openai_api_key_configured", "can_manage_import_key"}),
         "openai_api_key": api_key,
     }
     with connect() as conn:

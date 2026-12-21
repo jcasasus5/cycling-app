@@ -125,6 +125,7 @@ class StravaOAuthCallback(BaseModel):
 
 
 class AppSettings(BaseModel):
+    can_manage_import_key: bool = False
     openai_api_key: str = ""
     openai_api_key_configured: bool = False
     enable_negative_grades: bool = True

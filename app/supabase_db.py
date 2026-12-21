@@ -4,6 +4,7 @@ import os
 from typing import Any
 
 import httpx
+from fastapi import HTTPException
 
 from app import strava
 from app.auth import AuthContext
@@ -274,14 +275,22 @@ def delete_strava_connection(auth: AuthContext) -> None:
     _request(auth, "DELETE", "strava_connections", params={"user_id": f"eq.{auth.user_id}"})
 
 
+def _can_manage_import_key(auth: AuthContext) -> bool:
+    return _request(auth, "POST", "rpc/can_manage_import_key", json={}) is True
+
+
 def get_settings(auth: AuthContext) -> AppSettings:
-    rows = _request(auth, "GET", "user_settings", params={"select": "*"})
+    admin = _can_manage_import_key(auth)
+    columns = "enable_negative_grades,rider_weight_kg,ftp_w,ftp_updated_at,ftp_method,ftp_test_history"
+    if admin:
+        columns += ",openai_api_key_encrypted"
+    rows = _request(auth, "GET", "user_settings", params={"select": columns})
     if not rows:
-        return AppSettings()
+        return AppSettings(can_manage_import_key=admin)
     row = rows[0]
     return AppSettings(
-        openai_api_key="",
-        openai_api_key_configured=bool(row.get("openai_api_key_encrypted")),
+        can_manage_import_key=admin,
+        openai_api_key_configured=admin and bool(row.get("openai_api_key_encrypted")),
         enable_negative_grades=row["enable_negative_grades"],
         rider_weight_kg=row["rider_weight_kg"],
         ftp_w=row.get("ftp_w") or 0,
@@ -292,32 +301,16 @@ def get_settings(auth: AuthContext) -> AppSettings:
 
 
 def get_openai_api_key(auth: AuthContext) -> str:
-    rows = _request(
-        auth,
-        "GET",
-        "user_settings",
-        params={"select": "openai_api_key_encrypted"},
-    )
-    encrypted = rows[0].get("openai_api_key_encrypted") if rows else None
+    token = os.environ.get("CLIMBER_SHARED_KEY_TOKEN")
+    if not token:
+        return ""
+    encrypted = _request(auth, "POST", "rpc/import_key_ciphertext", json={"server_token": token})
     return decrypt_secret(encrypted) if encrypted else ""
 
 
 def update_settings(auth: AuthContext, settings: AppSettingsUpdate) -> AppSettings:
-    existing = _request(
-        auth,
-        "GET",
-        "user_settings",
-        params={"select": "openai_api_key_encrypted"},
-    )
-    encrypted = existing[0].get("openai_api_key_encrypted") if existing else None
-    if settings.clear_openai_api_key:
-        encrypted = None
-    elif settings.openai_api_key.strip():
-        encrypted = encrypt_secret(settings.openai_api_key.strip())
-
     payload = {
         "user_id": auth.user_id,
-        "openai_api_key_encrypted": encrypted,
         "enable_negative_grades": settings.enable_negative_grades,
         "rider_weight_kg": settings.rider_weight_kg,
         "ftp_w": settings.ftp_w,
@@ -325,6 +318,12 @@ def update_settings(auth: AuthContext, settings: AppSettingsUpdate) -> AppSettin
         "ftp_method": settings.ftp_method,
         "ftp_test_history": settings.ftp_test_history,
     }
+    if settings.clear_openai_api_key or settings.openai_api_key.strip():
+        if not _can_manage_import_key(auth):
+            raise HTTPException(403, "Solo el administrador puede cambiar la clave de importación.")
+        payload["openai_api_key_encrypted"] = (
+            None if settings.clear_openai_api_key else encrypt_secret(settings.openai_api_key.strip())
+        )
     _request(
         auth,
         "POST",

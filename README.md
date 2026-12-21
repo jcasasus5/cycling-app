@@ -132,7 +132,7 @@ uv run scripts/puertos.py aprobar canencia
 
 ## Puertos 3D y rutas personales
 
-Al entrar en **Rutas** aparece el catálogo 3D. Despliega **Mis rutas** para crear, editar, duplicar o eliminar tus propios recorridos. Cada copia conserva sus segmentos y se puede modificar de forma independiente.
+Al entrar en **Rutas** aparece el catálogo 3D. Despliega **Mis rutas** para crear o abrir tus propios recorridos. Al abrirlos verás el panel de entrenamiento con su perfil. Pulsa **Editar** antes de iniciar la sesión para cambiar los segmentos, duplicar o eliminar la ruta. **Cerrar** te devuelve a la lista. Cada copia conserva sus segmentos y se puede modificar de forma independiente.
 
 La migración `private_personal_routes` deja las rutas compartidas anteriormente en la cuenta de su creador e impide volver a publicarlas. Las actividades de otros ciclistas se desvinculan del recorrido y conservan el nombre registrado, métricas y muestras para consulta y exportación. Lo mismo ocurre cuando eliminas una ruta.
 
@@ -144,7 +144,9 @@ CYCLING_TEST_POSTGRES_CONTAINER=nombre-del-contenedor python3 -m pytest tests/te
 
 ## OpenAI
 
-Cada usuario configura su propia clave de OpenAI desde `Ajustes`. En produccion se cifra antes de guardarla y nunca se devuelve al navegador despues de almacenarla. Un usuario no puede consultar ni usar la clave de otro.
+Todos los usuarios autenticados pueden importar perfiles con la clave compartida. Solo la cuenta designada puede configurarla o borrarla desde **Ajustes**. El consumo se factura a esa cuenta de OpenAI. En modo local, la instalación de un solo usuario conserva sus propios ajustes.
+
+En Supabase, aplica la migración `shared_openai_import`. El operador configura una única fila en `climber_private.import_owner` con el UUID de la cuenta verificada y el SHA-256 binario de un token aleatorio de servidor de al menos 32 bytes. Guarda el token original como secreto `CLIMBER_SHARED_KEY_TOKEN` en el entorno de producción de GitHub. Este token es independiente de la clave de OpenAI. Solo el servidor puede recuperar la clave cifrada del administrador para una importación autenticada. Las claves antiguas de otras cuentas se ignoran.
 
 La clave solo se usa para analizar imagenes de perfiles de altimetria. El control del rodillo no usa OpenAI.
 
@@ -186,6 +188,7 @@ Configura estos secretos en GitHub, en `Settings > Secrets and variables > Actio
 | `VERCEL_TOKEN` | Token de Vercel con acceso al proyecto |
 | `VERCEL_ORG_ID` | `orgId` del archivo local `.vercel/project.json` |
 | `VERCEL_PROJECT_ID` | `projectId` del archivo local `.vercel/project.json` |
+| `CLIMBER_SHARED_KEY_TOKEN` | Credencial del servidor para la importación compartida |
 | `SUPABASE_DB_PASSWORD` | Contraseña de la base de datos del proyecto |
 | `SUPABASE_PROJECT_ID` | Referencia del proyecto Supabase de producción |
 
@@ -207,7 +210,7 @@ El despliegue de produccion usa:
 - `main` como rama de produccion.
 - Supabase Auth con registro publico por correo y contraseña.
 - PostgreSQL con RLS en todas las tablas expuestas.
-- Una variable secreta `APP_ENCRYPTION_KEY` para cifrar las claves personales de OpenAI.
+- Una variable secreta `APP_ENCRYPTION_KEY` para cifrar la clave compartida de OpenAI y las credenciales de Strava.
 
 Los forks de GitHub no tienen permiso para hacer push al repositorio original. Sus cambios solo pueden llegar mediante una pull request que el propietario revise y fusione. Un fork puede desplegar su propia copia, pero necesita crear su propio proyecto de Supabase y configurar sus propias variables.
 
@@ -217,6 +220,7 @@ Los secretos no se guardan en Git. Las variables necesarias para produccion son:
 SUPABASE_URL
 SUPABASE_PUBLISHABLE_KEY
 APP_ENCRYPTION_KEY
+CLIMBER_SHARED_KEY_TOKEN
 ```
 
 Las variables `STRAVA_*` son opcionales y solo deben configurarse al activar la conexion automatica, despues de aplicar su migracion.

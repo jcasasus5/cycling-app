@@ -2557,7 +2557,7 @@ input[type="checkbox"] {
   white-space: nowrap;
   font-weight: 700;
 }
-.training-hero:has(+ .training-layout .ride-view) h2 { font-size: clamp(22px, 3vw, 32px); }
+.training-hero h2 { font-size: clamp(22px, 3vw, 32px); }
 .fixed-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(min(100%,205px),1fr));
@@ -2653,13 +2653,13 @@ input[type="checkbox"] {
 }
 .personal-routes .grid-list { padding-bottom: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 @media (max-width: 640px) {
-  .training-hero:has(+ .training-layout .ride-view) { padding: 14px; gap: 12px; }
-  .training-hero:has(+ .training-layout .ride-view) .actions {
+  .training-hero { padding: 14px; gap: 12px; }
+  .training-hero .actions {
     grid-template-columns: repeat(2, minmax(0,1fr));
     gap: 6px;
     width: 100%;
   }
-  .training-hero:has(+ .training-layout .ride-view) button { padding: 8px; font-size: 13px; }
+  .training-hero button { padding: 8px; font-size: 13px; }
   .ride-controls > div { flex-wrap:wrap; }
 }
 

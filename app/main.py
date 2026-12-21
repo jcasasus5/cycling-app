@@ -229,6 +229,7 @@ def get_settings(auth: AuthContext = Depends(require_user)) -> AppSettings:
     settings = db.get_settings()
     return settings.model_copy(
         update={
+            "can_manage_import_key": True,
             "openai_api_key": "",
             "openai_api_key_configured": bool(settings.openai_api_key),
         }
@@ -245,6 +246,7 @@ def update_settings(
     updated = db.update_settings(settings)
     return updated.model_copy(
         update={
+            "can_manage_import_key": True,
             "openai_api_key": "",
             "openai_api_key_configured": bool(updated.openai_api_key),
         }
@@ -258,6 +260,8 @@ async def import_image(
 ) -> ImportResult:
     try:
         api_key = supabase_db.get_openai_api_key(auth) if auth_enabled() else db.get_settings().openai_api_key
+        if not api_key:
+            raise HTTPException(503, "La importación de imágenes no está configurada. Puedes crear la ruta manualmente.")
         return await import_route_from_image(file, api_key)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

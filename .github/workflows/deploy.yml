@@ -117,7 +117,10 @@ jobs:
           git fetch --no-tags --depth=1 origin main
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
       - name: Deploy the tested build to Vercel production
+        env:
+          CLIMBER_SHARED_KEY_TOKEN: ${{ secrets.CLIMBER_SHARED_KEY_TOKEN }}
         run: |
-          vercel deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN" > deployment-url.txt
+          : "${CLIMBER_SHARED_KEY_TOKEN:?Missing CLIMBER_SHARED_KEY_TOKEN}"
+          vercel deploy --env "CLIMBER_SHARED_KEY_TOKEN=$CLIMBER_SHARED_KEY_TOKEN" --prebuilt --prod --yes --token="$VERCEL_TOKEN" > deployment-url.txt
           deployment_url="$(tail -n 1 deployment-url.txt)"
           printf 'Production deployment: %s\n' "$deployment_url" >> "$GITHUB_STEP_SUMMARY"

@@ -14,6 +14,30 @@ insert into auth.users (id) values
 insert into fixtures values ('draft', '{"name":"Puerto original","distance_km":1,"elevation_gain_m":50,
   "start_altitude_m":100,"end_altitude_m":150,"avg_grade_percent":5,"max_grade_percent":5,
   "segments":[{"start_km":0,"end_km":1,"grade_percent":5,"start_altitude_m":100,"end_altitude_m":150}]}');
+insert into climber_private.import_owner (user_id, token_hash)
+values ('a0000000-0000-0000-0000-000000000001', sha256(convert_to('test-only', 'UTF8')));
+set local role authenticated;
+set local request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';
+select pg_temp.check_that(public.can_manage_import_key(), 'owner can manage import key');
+insert into public.user_settings (user_id, openai_api_key_encrypted) values (auth.uid(), 'ciphertext');
+set local request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';
+select pg_temp.check_that(not public.can_manage_import_key(), 'other accounts cannot manage import key');
+select pg_temp.check_that(public.import_key_ciphertext('wrong') is null, 'browser cannot read ciphertext');
+select pg_temp.check_that(public.import_key_ciphertext('test-only') = 'ciphertext', 'server uses owner key for other accounts');
+select pg_temp.check_that(not exists(select from public.user_settings), 'owner settings stay private');
+insert into public.user_settings (user_id) values (auth.uid());
+update public.user_settings set rider_weight_kg=72 where user_id=auth.uid();
+do $$ begin
+  begin
+    update public.user_settings set openai_api_key_encrypted='other' where user_id=auth.uid();
+    raise exception 'FAILED: non-admin wrote key';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform 1 from climber_private.import_owner;
+    raise exception 'FAILED: non-admin accessed private config';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
 set local role authenticated;
 set local request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';
 do $$ begin

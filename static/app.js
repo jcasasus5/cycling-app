@@ -167,21 +167,32 @@ function setView(view) {
     state.activityModalOpen = false;
     state.routeDirty = false;
   }
-  if (view !== "training" && previousView === "training") state.resumeActivity = null;
+  if (view !== "training" && previousView === "training") {
+    if (state.training?.timer) clearInterval(state.training.timer);
+    state.resumeActivity = state.training = null;
+    state.routeModalOpen = false;
+  }
   state.view = view;
   clearMessage();
-  navButtons.forEach((button) => button.classList.toggle("active", button.dataset.view === view));
+  const section = ["import", "training"].includes(view) ? "routes" : view;
+  navButtons.forEach((button) => button.classList.toggle("active", button.dataset.view === section));
   render();
 }
 
-async function navigateToView(view) {
+async function navigateToView(view, personalOpen = false) {
+  if (state.view === "training") {
+    const t = state.training;
+    const saved = state.resumeActivity?.samples.length ?? 0;
+    if (t?.samples.length > saved && !confirm("Si sales ahora perderás el progreso sin guardar. ¿Quieres salir?")) return;
+    if (t?.running) await toggleTraining();
+  }
   if (view !== "routes") {
     setView(view);
     return;
   }
   await withLoading("Actualizando rutas...", async () => {
     state.routes = await api("/api/routes");
-    state.personalOpen = false;
+    state.personalOpen = personalOpen;
     setView(view);
   });
 }
@@ -219,14 +230,8 @@ function render() {
     return;
   }
 
-  if (state.view !== "training" && state.training?.timer) {
-    clearInterval(state.training.timer);
-    state.training = null;
-  }
-
   if (state.view === "routes") app.innerHTML = renderRoutes();
   if (state.view === "import") app.innerHTML = renderImport();
-  if (state.view === "route-detail") app.innerHTML = renderRouteDetail();
   if (state.view === "training") app.innerHTML = renderTraining();
   if (state.view === "activities") app.innerHTML = renderActivities();
   if (state.view === "profile") app.innerHTML = renderProfile();
@@ -265,7 +270,7 @@ function renderAuth() {
         <div class="auth-heading">
           <span class="eyebrow">${recovering ? "Vuelve a tu cuenta" : signingUp ? "Empieza tu viaje" : "Bienvenido de nuevo"}</span>
           <h2>${recovering ? "Recuperar contraseña" : signingUp ? "Crear cuenta" : "Iniciar sesión"}</h2>
-          <p>${recovering ? "Te enviaremos un enlace para elegir una nueva contraseña." : signingUp ? "Tus rutas, actividades, ajustes y clave de OpenAI serán privados." : "Accede a tus rutas y entrenamientos."}</p>
+          <p>${recovering ? "Te enviaremos un enlace para elegir una nueva contraseña." : signingUp ? "Tus rutas, actividades y ajustes serán privados." : "Accede a tus rutas y entrenamientos."}</p>
         </div>
         <form data-auth-form>
           <label>Correo electrónico<input type="email" name="email" autocomplete="email" placeholder="tu@email.com" required /></label>
@@ -535,7 +540,7 @@ function renderImport() {
     <section class="page-section editor-page">
       <header class="page-header editor-hero">
         <div><span class="eyebrow">Diseña tu próximo reto</span><h2>Crear ruta</h2><p>${state.draft.name ? escapeHtml(state.draft.name) : "Importa una altimetría o construye el recorrido tramo a tramo."}</p></div>
-        <span class="header-illustration" aria-hidden="true"><svg viewBox="0 0 220 100"><path d="M5 87c31-4 37-28 65-27 25 1 28 21 48 14 25-9 27-52 55-50 17 1 23 27 42 24"/><circle cx="173" cy="17" r="6"/></svg></span>
+        <button data-action="close-route">Cerrar</button>
       </header>
       <div class="upload-panel">
         <label class="dropzone" data-dropzone for="image-file">
@@ -560,10 +565,10 @@ function renderRouteModal() {
   const route = state.selectedRoute;
   return `
     <div class="modal-backdrop" data-action="close-route-modal">
-      <section class="modal" role="dialog" aria-modal="true" aria-label="Detalle de ruta" data-modal-panel>
+      <section class="modal" role="dialog" aria-modal="true" aria-label="Editar ruta" data-modal-panel>
         <header class="page-header modal-header">
           <div>
-            <span class="eyebrow">Detalle de ruta</span>
+            <span class="eyebrow">Editar ruta</span>
             <h2>${escapeHtml(route.name)}</h2>
             <p>${route.distance_km.toFixed(2)} km · ${Math.round(route.elevation_gain_m)} m+ · ${route.avg_grade_percent.toFixed(1)}% media · ${route.max_grade_percent.toFixed(1)}% máx.</p>
           </div>
@@ -571,7 +576,6 @@ function renderRouteModal() {
             <button data-action="duplicate-route">Duplicar</button>
             ${route.is_owner ? `<button data-action="delete-route">Eliminar</button>
             <button class="${state.routeDirty ? "" : "hidden"}" data-action="update-route">Guardar cambios</button>` : ""}
-            <button class="primary" data-action="start-training">Entrenar</button>
             <button data-action="close-route-modal">Cerrar</button>
           </div>
         </header>
@@ -591,26 +595,6 @@ function renderBusyOverlay() {
         <span>No cierres esta pantalla hasta que termine.</span>
       </div>
     </div>
-  `;
-}
-
-function renderRouteDetail() {
-  const route = state.selectedRoute;
-  if (!route) return `<div class="empty-state">Selecciona una ruta.</div>`;
-  return `
-    <section class="page-section route-detail-page">
-      <header class="page-header detail-hero">
-        <div><span class="eyebrow">Detalle de ruta</span><h2>${escapeHtml(route.name)}</h2><p>${route.distance_km.toFixed(2)} km · ${Math.round(route.elevation_gain_m)} m+</p></div>
-        <div class="actions">
-          <button data-action="duplicate-route">Duplicar</button>
-          ${route.is_owner ? `<button data-action="delete-route">Eliminar</button>
-          <button data-action="update-route">Guardar cambios</button>` : ""}
-          <button class="primary" data-action="start-training">Entrenar</button>
-        </div>
-      </header>
-      ${renderRouteForm(state.draft)}
-      <div class="chart-shell"><canvas class="chart" data-chart="selected"></canvas></div>
-    </section>
   `;
 }
 
@@ -636,6 +620,8 @@ function renderTraining() {
       <header class="page-header training-hero">
         <div><span class="eyebrow">Entrenamiento</span><h2>${escapeHtml(route.name)}</h2><p>${rideStatus} · real ${realGrade.toFixed(1)}% · rodillo ${trainerGrade.toFixed(1)}%</p></div>
         <div class="actions">
+          ${!route.reconstruction && route.is_owner ? `<button data-action="edit-route" ${t.running || t.samples.length ? "disabled" : ""}>Editar</button>` : ""}
+          <button data-action="close-route">Cerrar</button>
           <button data-action="connect-trainer" ${connectDisabled ? "disabled" : ""}>${state.trainer.connecting ? "Conectando..." : state.trainer.connected ? "Rodillo conectado" : "Conectar rodillo"}</button>
           <button data-action="toggle-training" ${state.trainer.connected ? "" : "disabled"}>${t.running ? "Pausar manual" : "Iniciar"}</button>
           <button data-action="save-partial" ${saveDisabled}>Guardar parcial</button>
@@ -648,7 +634,14 @@ function renderTraining() {
             <div class="progress-header"><span>${t.km.toFixed(2)} / ${route.distance_km.toFixed(2)} km</span><strong>${progress.toFixed(0)}%</strong></div>
             <div class="progress-track"><div class="progress-fill" style="--progress: ${progress}%"></div></div>
           </div>`}
-          ${route.reconstruction ? renderClimb(route,t,cadence,power) : '<div class="chart-shell"><canvas class="chart" data-chart="training"></canvas></div>'}
+          ${route.reconstruction ? renderClimb(route,t,cadence,power) : `
+            <section class="ride-panel">
+              <div class="chart-shell"><canvas class="chart" data-chart="training"></canvas></div>
+              <div class="ride-controls">
+                <div><strong>${route.distance_km.toFixed(2)} km · +${Math.round(route.elevation_gain_m)} m</strong><span>${route.segments.length} tramos</span></div>
+                <div class="grade-summary">Pendiente media <strong>${averageGrade({stats:route})}</strong></div>
+              </div>
+            </section>`}
           <div class="metrics">
             ${metric("Tiempo activo", formatSeconds(t.activeSeconds))}
             ${metric("Tiempo total", formatSeconds(t.elapsed))}
@@ -768,8 +761,8 @@ function renderSettings() {
       ${renderTrainerSettingsPanel()}
       ${renderStravaSettingsPanel()}
       <div class="panel form-grid settings-panel">
-        <label class="wide">API key de OpenAI<input type="password" name="openai_api_key" value="" autocomplete="off" placeholder="${s.openai_api_key_configured ? "Clave guardada" : "sk-..."}" /><small>${keyStatus}</small></label>
-        <label class="check wide"><input type="checkbox" name="clear_openai_api_key" /> Eliminar la clave de OpenAI guardada</label>
+        ${s.can_manage_import_key ? `<label class="wide">Clave de OpenAI para todos los usuarios<input type="password" name="openai_api_key" value="" autocomplete="off" placeholder="${s.openai_api_key_configured ? "Clave guardada" : "sk-..."}" /><small>${keyStatus}</small></label>
+        <label class="check wide"><input type="checkbox" name="clear_openai_api_key" /> Eliminar la clave compartida de OpenAI</label>` : ""}
         <label>Peso ciclista<input type="number" min="20" max="300" step="0.1" name="rider_weight_kg" value="${s.rider_weight_kg}" /><small>Se usa para calcular tu FTP relativo en W/kg.</small></label>
         <label class="check settings-row-start"><input type="checkbox" name="enable_negative_grades" ${s.enable_negative_grades ? "checked" : ""} /> Pendientes negativas</label>
       </div>
@@ -785,18 +778,7 @@ function renderSettings() {
 
 function renderStravaSettingsPanel() {
   const connection = state.strava || { configured: false, connected: false };
-  if (!connection.configured) {
-    return `
-      <div class="panel integration-panel">
-        <div>
-          <span class="eyebrow">Strava</span>
-          <h3>Conexión automática no configurada (Pendiente...)</h3>
-          <p>Por ahora, puedes descargar el TCX desde el detalle de cualquier actividad e importarlo manualmente en Strava.</p>
-        </div>
-        <span class="status-chip partial">No disponible</span>
-      </div>
-    `;
-  }
+  if (!connection.configured) return "";
   if (connection.connected) {
     return `
       <div class="panel integration-panel">
@@ -1154,9 +1136,7 @@ function bindEvents() {
   document.querySelectorAll("[data-open-route]").forEach((el) => el.addEventListener("click", async () => {
     await withLoading("Cargando ruta...", async () => {
       state.selectedRoute = await api(`/api/routes/${el.dataset.openRoute}`);
-      state.draft = routeToDraft(state.selectedRoute);
-      state.routeDirty = false;
-      state.routeModalOpen = true;
+      beginTraining();
     });
   }));
   document.querySelectorAll("[data-open-route]").forEach((el) => el.addEventListener("keydown", (event) => {
@@ -1222,7 +1202,16 @@ function bindEvents() {
       state.selectedRoute = { ...climb.stats, name: climb.name, start_altitude_m: reconstruction.points[0][2], reconstruction };
       beginTraining();
     }));
-  document.querySelector("[data-action='start-training']")?.addEventListener("click", beginTraining);
+  document.querySelector("[data-action='close-route']")?.addEventListener("click", () => {
+    const personal = state.view === "import" || !state.selectedRoute?.reconstruction;
+    navigateToView(state.resumeActivity ? "activities" : "routes", personal);
+  });
+  document.querySelector("[data-action='edit-route']")?.addEventListener("click", () => {
+    state.draft = routeToDraft(state.selectedRoute);
+    state.routeDirty = false;
+    state.routeModalOpen = true;
+    render();
+  });
   bindClimbPreview();
   document.querySelectorAll("[data-action='close-route-modal']").forEach((el) => el.addEventListener("click", (event) => {
     if (event.currentTarget.classList.contains("modal-backdrop") && event.target.closest("[data-modal-panel]")) return;
@@ -1413,12 +1402,8 @@ async function saveDraft() {
   if (!validateRouteDraft(state.draft)) return;
   await withLoading("Guardando ruta...", async () => {
     state.selectedRoute = await api("/api/routes", { method: "POST", body: JSON.stringify(state.draft) });
-    state.draft = routeToDraft(state.selectedRoute);
-    state.routeDirty = false;
-    state.routeModalOpen = true;
     await refresh();
-    state.personalOpen = true;
-    setView("routes");
+    beginTraining();
   });
 }
 
@@ -1430,6 +1415,7 @@ async function updateRoute() {
     state.selectedRoute = await api(`/api/routes/${state.selectedRoute.id}`, { method: "PUT", body: JSON.stringify(state.draft) });
     state.draft = routeToDraft(state.selectedRoute);
     state.routeDirty = false;
+    state.routeModalOpen = false;
     await refresh();
   });
 }
@@ -1437,12 +1423,8 @@ async function updateRoute() {
 async function duplicateRoute() {
   await withLoading("Duplicando ruta...", async () => {
     state.selectedRoute = await api(`/api/routes/${state.selectedRoute.id}/duplicate`, { method: "POST" });
-    state.draft = routeToDraft(state.selectedRoute);
-    state.routeDirty = false;
-    state.routeModalOpen = true;
     await refresh();
-    state.personalOpen = true;
-    setView("routes");
+    beginTraining();
   });
 }
 
@@ -1492,7 +1474,8 @@ function beginTraining() {
   state.resumeActivity = state.training = null;
   state.activityModalOpen = state.routeModalOpen = state.routeDirty = false;
   setView("training");
-  if (state.selectedRoute.reconstruction) { app.scrollTop = 0; window.scrollTo(0, 0); }
+  app.scrollTop = 0;
+  window.scrollTo(0, 0);
 }
 
 function renderClimb(route, t, cadence, power) {
@@ -1523,7 +1506,7 @@ function renderClimb(route, t, cadence, power) {
 
 function bindClimbPreview() {
   const panel = app.querySelector(".ride-panel");
-  if (!panel) return;
+  if (!panel || !state.selectedRoute?.reconstruction) return;
   const t = state.training;
   const { points } = state.selectedRoute.reconstruction;
   const slider = panel.querySelector("input");
@@ -1580,7 +1563,8 @@ function resumeActivity() {
   state.activityModalOpen = false;
   state.training = null;
   setView("training");
-  if (state.selectedRoute.reconstruction) { app.scrollTop = 0; window.scrollTo(0, 0); }
+  app.scrollTop = 0;
+  window.scrollTo(0, 0);
 }
 
 async function connectTrainer() {
@@ -2150,8 +2134,6 @@ async function sendTargetPowerToTrainer(powerWatts, force = false) {
 async function saveSettingsPayload(overrides = {}) {
   const s = state.settings;
   const payload = {
-    openai_api_key: "",
-    clear_openai_api_key: false,
     enable_negative_grades: s.enable_negative_grades,
     rider_weight_kg: s.rider_weight_kg,
     ftp_w: s.ftp_w || 0,
@@ -2166,8 +2148,10 @@ async function saveSettingsPayload(overrides = {}) {
 async function saveSettings() {
   const root = document.querySelector(".settings-panel");
   const settings = {
-    openai_api_key: root.querySelector("[name='openai_api_key']").value,
-    clear_openai_api_key: root.querySelector("[name='clear_openai_api_key']").checked,
+    ...(state.settings.can_manage_import_key ? {
+      openai_api_key: root.querySelector("[name='openai_api_key']").value,
+      clear_openai_api_key: root.querySelector("[name='clear_openai_api_key']").checked
+    } : {}),
     enable_negative_grades: root.querySelector("[name='enable_negative_grades']").checked,
     rider_weight_kg: Number(root.querySelector("[name='rider_weight_kg']").value)
   };
