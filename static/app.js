@@ -610,7 +610,7 @@ function renderTraining() {
   const cadence = paused ? 0 : Math.round(state.trainer.metrics.cadence_rpm);
   const power = paused ? 0 : Math.round(state.trainer.metrics.power_w);
   const connectDisabled = state.trainer.connecting || state.trainer.connected;
-  const saveDisabled = route.reconstruction && !t.samples.length ? "disabled" : "";
+  const saveDisabled = t.samples.length ? "" : "disabled";
   const rideStatus = t.activityId ? "Continuando actividad parcial" : t.running ? (paused ? "Pausada" : "En marcha") : "Preparada";
   return `
     <section class="page-section training-page">
@@ -1824,7 +1824,7 @@ async function sendCurrentGradeToTrainer(force = false) {
 async function saveActivity(status) {
   const route = state.selectedRoute;
   const t = state.training;
-  if (!t || state.savingActivity) return;
+  if (!t?.samples.length || state.savingActivity) return;
   state.savingActivity = true;
   state.busyText = status === "completed" ? "Guardando actividad completada..." : "Guardando actividad parcial...";
   render();

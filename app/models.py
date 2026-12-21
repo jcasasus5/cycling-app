@@ -77,7 +77,7 @@ class ActivityCreate(BaseModel):
     avg_cadence_rpm: int
     avg_speed_kph: float
     completed_elevation_m: float
-    samples: list[ActivitySampleBase]
+    samples: list[ActivitySampleBase] = Field(min_length=1)
 
 
 class Activity(BaseModel):

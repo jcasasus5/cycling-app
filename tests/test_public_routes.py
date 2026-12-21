@@ -94,6 +94,20 @@ def test_supabase_lists_only_own_routes_across_pages(client, route_draft, monkey
     assert offsets[-1] == len(rows)
 
 
+@pytest.mark.parametrize("status", ["partial", "completed"])
+def test_personal_route_cannot_save_before_first_sample(client, route_draft, status):
+    route = client.post("/api/routes", json=route_draft).json()
+    response = client.post("/api/activities", json={
+        "route_id": route["id"], "started_at": "2026-08-31T10:00:00Z", "ended_at": "2026-08-31T10:00:00Z",
+        "status": status, "active_seconds": 0, "total_seconds": 0, "distance_km": 0,
+        "avg_power_w": 0, "max_power_w": 0, "avg_cadence_rpm": 0, "avg_speed_kph": 0,
+        "completed_elevation_m": 0, "samples": [],
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "samples"]
+    assert client.get("/api/activities").json() == []
+
+
 @pytest.mark.parametrize("is_public", [False, True])
 @pytest.mark.parametrize("status", ["partial", "completed"])
 def test_deleting_any_route_preserves_activity_samples_and_export(client, route_draft, is_public, status):
