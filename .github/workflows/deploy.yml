@@ -59,7 +59,6 @@ jobs:
     needs: test
     permissions:
       contents: read
-      actions: read
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -68,16 +67,13 @@ jobs:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-      SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
       - name: Check deployment credentials
         shell: bash
         run: |
           missing=0
-          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID; do
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Missing GitHub Actions secret: $name"
               missing=1
@@ -105,29 +101,17 @@ jobs:
         run: |
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
           vercel build --prod --token="$VERCEL_TOKEN"
-      - name: Check for static or isolated Lab changes since the last production deployment
-        id: changes
+      - name: Check and apply pending Supabase migrations
         env:
-          GH_TOKEN: ${{ github.token }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
         run: |
-          base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
-          if [[ -n "$base" ]]; then
-            git fetch --no-tags --depth=1 origin "$base"
-            if git diff --quiet "$base" HEAD -- . ':!app/lab_video.py' ':!app/climbs.py' ':!app/main.py' ':!static/' ':!tests/' ':!scripts/angliru.py' ':!scripts/lab_clip.py' ':!scripts/lab_grimone.py' ':!scripts/lab_terrain.py' ':!.github/workflows/deploy.yml' &&
-               git diff --quiet \
-                 -I '^from app[.]climbs import require_editable, router as climbs_router$' \
-                 -I '^app[.]include_router[(]climbs_router[)]$' \
-                 -I '^    require_editable[(](existing|draft|get_route[(]route_id, auth[)])[)]$' \
-                 -I '^from app\.lab_video import router as lab_video_router$' -I '^app\.include_router[(]lab_video_router[)]$' "$base" HEAD -- app/main.py; then
-              echo "skip_migrations=true" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-      - name: Apply pending Supabase migrations
-        if: steps.changes.outputs.skip_migrations != 'true'
-        run: |
-          supabase link --project-ref "$SUPABASE_PROJECT_ID"
-          supabase db push --linked --skip-vault --dry-run
-          supabase db push --linked --skip-vault --yes
+          : "${PGPASSWORD:?Missing SUPABASE_DB_PASSWORD}"
+          : "${SUPABASE_PROJECT_ID:?Missing SUPABASE_PROJECT_ID}"
+          # Session pooler (IPv4). Keep the password out of the URL and build environment.
+          db_url="postgresql://postgres.${SUPABASE_PROJECT_ID}@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=${GITHUB_WORKSPACE}/.github/supabase-ca.crt"
+          supabase db push --db-url "$db_url" --skip-vault --dry-run
+          supabase db push --db-url "$db_url" --skip-vault --yes
       - name: Check main again before promotion
         run: |
           git fetch --no-tags --depth=1 origin main

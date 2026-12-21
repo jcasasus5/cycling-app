@@ -186,11 +186,14 @@ Configura estos secretos en GitHub, en `Settings > Secrets and variables > Actio
 | `VERCEL_TOKEN` | Token de Vercel con acceso al proyecto |
 | `VERCEL_ORG_ID` | `orgId` del archivo local `.vercel/project.json` |
 | `VERCEL_PROJECT_ID` | `projectId` del archivo local `.vercel/project.json` |
-| `SUPABASE_ACCESS_TOKEN` | Token personal de Supabase con acceso al proyecto |
 | `SUPABASE_DB_PASSWORD` | Contraseña de la base de datos del proyecto |
 | `SUPABASE_PROJECT_ID` | Referencia del proyecto Supabase de producción |
 
-No guardes tokens, contraseñas ni archivos `.env` en Git. El workflow comprueba estos secretos y se detiene si falta alguno. Si caduca un token, actualízalo en GitHub y vuelve a ejecutar el workflow.
+Las migraciones se comprueban en cada despliegue mediante el pooler de sesión de Supabase en Irlanda (puerto 5432). La contraseña solo se pasa como `PGPASSWORD` al paso de migración. El flujo funciona sin token personal de Supabase. Si cambias de proyecto, confirma el host en el panel de Supabase y actualiza el workflow.
+
+La conexión usa `sslmode=verify-full`. El archivo `.github/supabase-ca.crt` reúne los certificados raíz públicos de [Supabase CLI v2.116.0](https://github.com/supabase/cli/tree/v2.116.0/apps/cli-go/internal/gen/types/templates) (`prod-ca-2021.crt` y `prod-ca-2025.crt`). Si Supabase cambia de autoridad certificadora, actualiza el archivo con las raíces oficiales.
+
+No guardes tokens, contraseñas ni archivos `.env` en Git. Si caduca el token de Vercel o cambia la contraseña de PostgreSQL, actualiza el secreto en GitHub y vuelve a ejecutar el workflow.
 
 `vercel.json` desactiva el despliegue directo de la integración Git para `main`: la publicación debe pasar por el workflow para no adelantarse a las migraciones. Los previews de otras ramas conservan su comportamiento. No hay despliegue automático efectivo hasta configurar los secretos anteriores. Se serializan los despliegues y se comprueba que el commit sigue siendo el último de `main` antes de publicarlo.
 
