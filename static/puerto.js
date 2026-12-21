@@ -2,9 +2,10 @@ import {
   averageGrade,
   climbs,
   climbStops,
+  alignClimbStops,
   climbProfile,
   drawClimbProfile,
-} from "./lab/climbs.js?v=5";
+} from "./lab/climbs.js?v=6";
 import { FtmsTrainer } from "./ftms-trainer.js";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
@@ -29,6 +30,7 @@ async function startDemo(climb) {
     button.textContent = label;
     $("stops").append(button);
   }
+  alignClimbStops($("stops"), end);
   let m = 0,
     running = false,
     busy = false,

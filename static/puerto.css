@@ -123,7 +123,7 @@ h1 {
 .profile {
   height: 84px;
   position: relative;
-  margin: 8px 0;
+  margin: 8px 30px;
 }
 canvas,
 input[type="range"] {
@@ -156,7 +156,12 @@ button:disabled {
   opacity: 0.55;
   cursor: default;
 }
-.row button {
+#stops { position: relative; margin-inline: 30px; display: block; height: 32px; }
+#stops button {
+  position: absolute;
+  translate: -50% 0;
+  width: max-content;
+  min-height: 32px;
   background: none;
   font-size: 13px;
   padding: 3px 0;
@@ -190,7 +195,7 @@ summary {
     padding: 12px;
   }
   .row,
-  .row button,
+  #stops button,
   header span {
     font-size: 11px;
   }

@@ -2601,7 +2601,9 @@ input[type="checkbox"] {
 .ride-controls a { color:#106a58; font-weight:650; }
 .ride-controls select { width:auto; min-width:0; padding:7px; }
 .ride-controls button { background:none; border:none; box-shadow:none; padding:3px 0; font-size:13px; color:#235846; }
-.ride-profile { position:relative; }
+.ride-profile, .profile-stops { position: relative; margin-inline: 30px; min-width: 0; }
+.ride-controls > .profile-stops { display: block; height: 32px; }
+.profile-stops button { position: absolute; translate: -50% 0; width: max-content; min-height: 32px; }
 .ride-profile canvas { width:100%; height:100px; }
 .ride-profile input { position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; cursor:ew-resize; }
 .ride-profile:focus-within { outline:2px solid #126c56; }

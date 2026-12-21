@@ -1,4 +1,4 @@
-import { averageGrade, climbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=5";
+import { averageGrade, climbStops, alignClimbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=6";
 import { FtmsTrainer } from "./ftms-trainer.js";
 
 const app = document.querySelector("#app");
@@ -17,6 +17,7 @@ const FTP_ZONE_DEFINITIONS = [
   ["Z6", "Anaerobico", 1.21, null]
 ];
 let messageTimer = null;
+let stopObserver;
 let trainerClient = null;
 let gradeCommandPending = false;
 let targetPowerCommandPending = false;
@@ -186,15 +187,11 @@ async function navigateToView(view, personalOpen = false) {
     if (t?.samples.length > saved && !confirm("Si sales ahora perderás el progreso sin guardar. ¿Quieres salir?")) return;
     if (t?.running) await toggleTraining();
   }
-  if (view !== "routes") {
-    setView(view);
-    return;
-  }
-  await withLoading("Actualizando rutas...", async () => {
-    state.routes = await api("/api/routes");
+  if (view === "routes") {
+    // refresh() already loads personal routes on sign-in and after writes.
     state.personalOpen = personalOpen;
-    setView(view);
-  });
+  }
+  setView(view);
 }
 
 function render() {
@@ -1495,7 +1492,7 @@ function renderClimb(route, t, cadence, power) {
       <div class="grade-summary">Pendiente media del puerto <strong>${averageGrade(climb)}</strong></div>
       <div class="ride-profile"><canvas data-chart="training"></canvas>
         <input aria-label="Explorar el puerto en metros" type="range" min="0" max="${end}" step="5" value="${m}" ${t.running?"disabled":""}></div>
-      <div>${stops.map(([d,label])=>`<button data-preview="${d}" ${t.running?"disabled":""}>${label}</button>`).join("")}</div>
+      <div class="profile-stops">${stops.map(([d,label])=>`<button data-preview="${d}" ${t.running?"disabled":""}>${label}</button>`).join("")}</div>
       <div><select aria-label="Luz y tiempo" data-light>${[["morning","Mañana"],["evening","Tarde"],["mist","Niebla"]].map(([id,label])=>`<option value="${id}" ${t.weather===id?"selected":""}>${label}</option>`).join("")}</select>
       <a href="/static/puerto.html?id=${climb.id}" target="_blank" rel="noopener">Demo sin guardar ↗</a></div>
       <small data-preview-note>La vista previa no cambia la distancia entrenada.</small>
@@ -1505,11 +1502,13 @@ function renderClimb(route, t, cadence, power) {
 }
 
 function bindClimbPreview() {
+  stopObserver?.disconnect();
   const panel = app.querySelector(".ride-panel");
   if (!panel || !state.selectedRoute?.reconstruction) return;
   const t = state.training;
   const { points } = state.selectedRoute.reconstruction;
   const slider = panel.querySelector("input");
+  stopObserver = alignClimbStops(panel.querySelector(".profile-stops"), Number(slider.max));
   const back = panel.querySelector("[data-return-position]");
   back.onclick = () => {
     delete t.preview;

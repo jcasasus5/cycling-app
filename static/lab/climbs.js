@@ -8,6 +8,37 @@ export function climbStops(climb, points) {
   return [[0, "Salida"], [Math.round(end / 10) * 5, "Mitad"], [peak, "Rampa máxima"], [end - 250, "Meta ↗"]];
 }
 
+// Both the marker and the labels use the distance along the entire profile.
+export function profileFraction(meters, end) {
+  return Math.max(0, Math.min(1, meters / end));
+}
+
+export function alignClimbStops(row, end) {
+  const buttons = [...row.querySelectorAll("button")];
+  for (const button of buttons) {
+    const meters = Number(button.dataset.preview ?? button.dataset.m);
+    button.style.left = `${100 * profileFraction(meters, end)}%`;
+    button.title = `${button.textContent} · ${(meters / 1000).toLocaleString("es-ES")} km`;
+  }
+  // Hide collisions instead of moving a label away from its kilometre.
+  function layout() {
+    const bounds = row.parentElement.getBoundingClientRect();
+    const boxes = buttons.map(button => button.getBoundingClientRect());
+    const shown = [];
+    boxes.forEach(({ left, right }, index) => {
+      const fits = left >= bounds.left && right <= bounds.right &&
+        shown.every(box => left >= box.right + 6 || right <= box.left - 6);
+      buttons[index].style.visibility = fits ? "visible" : "hidden";
+      if (fits) shown.push({ left, right });
+    });
+  }
+  const observer = new ResizeObserver(layout);
+  observer.observe(row);
+  buttons.forEach(button => observer.observe(button));
+  layout();
+  return observer;
+}
+
 export function averageGrade(climb) {
   return climb.stats.avg_grade_percent.toFixed(2).replace(".", ",") + " %";
 }
@@ -54,7 +85,7 @@ export function drawClimbProfile(chart, points, m) {
     );
   });
   ctx.fillStyle = "#123e37";
-  ctx.fillRect((m / end) * (w - 5), 0, 5, h);
+  ctx.fillRect(profileFraction(m, end) * w - 2.5, 0, 5, h);
 }
 export function ridingSegment(route, km) {
   const points = route.reconstruction.points;

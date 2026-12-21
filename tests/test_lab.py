@@ -142,3 +142,44 @@ def test_climb_catalog_matches_public_profiles():
         points = client.get(f"/static/lab/{key}.json").json()
         assert entry["stats"]["end_altitude_m"] == points[-1][2]
         assert entry["stats"]["max_grade_percent"] == max(p[3] for p in points)
+
+
+def test_portalet_stop_tracks_marker_and_hides_overlaps():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(["node", "--input-type=module", "-e", """
+      import assert from 'node:assert/strict';
+      import {alignClimbStops, climbs, drawClimbProfile} from './climbs.js';
+      const climb = climbs.find(c => c.id === 'portalet');
+      const end = climb.stats.distance_km * 1000;
+      let resize, width = 300;
+      global.ResizeObserver = class {
+        constructor(fn) { resize = fn; }
+        observe() {}
+      };
+      const buttons = climb.stops.map(([m, label]) => ({
+        dataset: {preview: String(m)}, style: {}, textContent: label,
+        getBoundingClientRect() {
+          const center = parseFloat(this.style.left) * width / 100;
+          return {left: center - 25, right: center + 25};
+        }
+      }));
+      alignClimbStops({
+        querySelectorAll: () => buttons,
+        parentElement: {getBoundingClientRect: () => ({left: -30, right: width + 30})}
+      }, end);
+      const gabas = buttons.find(b => b.textContent === 'Gabas');
+      const fabreges = buttons.find(b => b.textContent === 'Fabrèges');
+      assert.equal(gabas.style.visibility, 'visible');
+      assert.equal(fabreges.style.visibility, 'hidden');
+      for (width of [300, 900]) {
+        resize();
+        let marker;
+        const ctx = {fillRect(x,y,w,h) {marker = (x + w / 2) / 2;}};
+        drawClimbProfile({clientWidth: width, clientHeight: 100, getContext: () => ctx},
+          Array(end / 5 + 1).fill([0,0,500,0]), 13930);
+        assert.ok(Math.abs(marker - (gabas.getBoundingClientRect().left + 25)) < 0.01);
+      }
+      assert.equal(fabreges.style.visibility, 'visible');
+    """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
