@@ -125,5 +125,31 @@
     "name": "Marie Blanque",
     "from": "Escot",
     "fr": true
+  },
+  {
+    "id": "canencia",
+    "name": "Canencia",
+    "from": "Miraflores de la Sierra",
+    "fr": false,
+    "stats": {
+      "distance_km": 7.57,
+      "elevation_gain_m": 390,
+      "end_altitude_m": 1504.72,
+      "avg_grade_percent": 4.75,
+      "max_grade_percent": 18.4
+    }
+  },
+  {
+    "id": "soulor",
+    "name": "Soulor",
+    "from": "Arrens-Marsous",
+    "fr": true,
+    "stats": {
+      "distance_km": 8.075,
+      "elevation_gain_m": 608,
+      "end_altitude_m": 1471.57,
+      "avg_grade_percent": 7.53,
+      "max_grade_percent": 11.2
+    }
   }
 ]

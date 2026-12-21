@@ -2,7 +2,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, main, supabase_db
+from app import climbs, db, main, supabase_db
 from app.auth import AuthContext
 from app.models import RouteCreate
 
@@ -183,7 +183,7 @@ def test_cloud_activity_remains_readable_without_visible_route(monkeypatch, rout
 
 def test_fixed_climbs_have_independent_segment_free_history(client, route_draft):
     assert client.post("/api/climbs/unknown").status_code == 404
-    for key in ["angliru", "portalet", "morcuera", "navafria", "navacerrada", "aubisque", "blanque"]:
+    for key in climbs.CATALOG:
         fixed = client.post(f"/api/climbs/{key}").json()
         assert fixed["is_owner"] and not fixed["is_public"]
         assert client.post(f"/api/climbs/{key}").json()["id"] == fixed["id"]
@@ -199,8 +199,6 @@ def test_fixed_climbs_have_independent_segment_free_history(client, route_draft)
 
 
 def test_climbs_share_the_catalog_but_not_activity_references(client, monkeypatch):
-    from app import climbs
-
     monkeypatch.setattr(climbs, "auth_enabled", lambda: True)
     owned = {}
 
