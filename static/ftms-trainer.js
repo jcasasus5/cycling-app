@@ -43,8 +43,12 @@ const RESULT_CODES = {
 };
 
 export class FtmsTrainer {
-  constructor({ onData, onStatus, onMachineStatus, onDisconnect } = {}) {
+  constructor({ onData, onStatus, onMachineStatus, onDisconnect, onTimeout } = {}) {
     this.onData = onData;
+    this.onTimeout = onTimeout;
+    this.listeners = new AbortController();
+    this.queue = Promise.resolve();
+    this.gradeVersion = 0;
     this.onStatus = onStatus;
     this.onMachineStatus = onMachineStatus;
     this.onDisconnect = onDisconnect;
@@ -74,20 +78,21 @@ export class FtmsTrainer {
     return Boolean(this.device?.gatt?.connected && this.controlPoint && this.indoorBikeData);
   }
 
-  async connect() {
+  async connect(device = null) {
     if (!("bluetooth" in navigator)) {
       throw new Error("Este navegador no soporta Web Bluetooth. Usa Chrome o Edge.");
     }
 
     this.emitStatus("Selecciona un rodillo compatible con Bluetooth FTMS...");
-    this.device = await navigator.bluetooth.requestDevice({
+    this.device = device || await navigator.bluetooth.requestDevice({
       filters: [{ services: [FTMS_SERVICE] }],
       optionalServices: [FTMS_SERVICE, DEVICE_INFORMATION_SERVICE]
     });
-    this.device.addEventListener("gattserverdisconnected", () => this.handleDisconnect());
+    this.device.addEventListener("gattserverdisconnected", () => this.handleDisconnect(), { signal: this.listeners.signal });
 
     this.emitStatus("Conectando al rodillo...");
     this.server = await this.device.gatt.connect();
+    this.listeners.signal.throwIfAborted();
     this.deviceInfo = await readDeviceInformation(this.server, this.device.name);
     const service = await this.server.getPrimaryService(FTMS_SERVICE);
     this.feature = await getOptionalCharacteristic(service, FITNESS_MACHINE_FEATURE);
@@ -102,20 +107,21 @@ export class FtmsTrainer {
       if (this.features.targetPower === null) this.features.targetPower = true;
     }
 
+    this.listeners.signal.throwIfAborted();
     this.controlPoint.addEventListener("characteristicvaluechanged", (event) => {
       this.handleControlPointResponse(event.target.value);
-    });
+    }, { signal: this.listeners.signal });
     await this.controlPoint.startNotifications();
 
     this.indoorBikeData.addEventListener("characteristicvaluechanged", (event) => {
       this.onData?.(parseIndoorBikeData(event.target.value));
-    });
+    }, { signal: this.listeners.signal });
     await this.indoorBikeData.startNotifications();
 
     if (this.machineStatus) {
       this.machineStatus.addEventListener("characteristicvaluechanged", (event) => {
         this.onMachineStatus?.(parseFitnessMachineStatus(event.target.value));
-      });
+      }, { signal: this.listeners.signal });
       await this.machineStatus.startNotifications();
     }
 
@@ -147,7 +153,14 @@ export class FtmsTrainer {
   async neutralize() {
     if (!this.connected) return;
     this.lastTargetPower = null;
-    await this.setGrade(0, { force: true });
+    try {
+      if (this.features.simulationParameters !== false) await this.setGrade(0, { force: true });
+    } finally {
+      await this.pauseAfterReset();
+    }
+  }
+
+  async pauseAfterReset() {
     try {
       await this.pause();
     } catch (error) {
@@ -161,8 +174,11 @@ export class FtmsTrainer {
       throw new Error("Este rodillo no anuncia control de pendiente mediante FTMS.");
     }
     const roundedGrade = Math.round(gradePercent * 10) / 10;
-    if (!force && this.lastGrade !== null && Math.abs(roundedGrade - this.lastGrade) < 0.1) return;
-    this.lastGrade = roundedGrade;
+    if (!force && this.pendingGrade === roundedGrade) return;
+    const version = ++this.gradeVersion;
+    if (!force && this.pendingGrade == null && this.lastGrade === roundedGrade) return;
+    this.pendingGrade = roundedGrade;
+    this.lastGrade = null;
 
     const payload = new DataView(new ArrayBuffer(7));
     payload.setUint8(0, OPCODES.setIndoorBikeSimulation);
@@ -170,19 +186,29 @@ export class FtmsTrainer {
     payload.setInt16(3, Math.round(gradePercent * 100), true);
     payload.setUint8(5, 40);
     payload.setUint8(6, 51);
-    await this.writeControlPoint(payload, OPCODES.setIndoorBikeSimulation);
+    try {
+      const current = () => version === this.gradeVersion;
+      await this.writeControlPoint(payload, OPCODES.setIndoorBikeSimulation, current);
+      if (current()) {
+        this.lastGrade = roundedGrade;
+        this.lastTargetPower = null;
+      }
+    } finally {
+      if (version === this.gradeVersion) this.pendingGrade = null;
+    }
   }
 
   async setTargetPower(powerWatts, { force = false } = {}) {
     if (!this.connected) return;
     const targetPower = clampTargetPower(Math.round(powerWatts), this.features.powerRange);
     if (!force && this.lastTargetPower !== null && Math.abs(targetPower - this.lastTargetPower) < 1) return;
-    this.lastTargetPower = targetPower;
 
     const payload = new DataView(new ArrayBuffer(3));
     payload.setUint8(0, OPCODES.setTargetPower);
     payload.setInt16(1, targetPower, true);
     await this.writeControlPoint(payload, OPCODES.setTargetPower);
+    this.lastTargetPower = targetPower;
+    this.lastGrade = null;
   }
 
   async startSpinDownCalibration() {
@@ -194,27 +220,44 @@ export class FtmsTrainer {
     return parseSpinDownControlResponse(response.value);
   }
 
-  async writeControlPoint(bytesOrView, responseOpcode) {
-    if (!this.controlPoint) throw new Error("El punto de control FTMS no esta disponible.");
+  // One FTMS procedure at a time, including the indication after the GATT write.
+  writeControlPoint(bytesOrView, opcode, current = () => true) {
+    const run = this.queue.then(async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (!current()) return;
+        const response = await this.writeOnce(bytesOrView, opcode);
+        if (response.result) return response;
+        this.onTimeout?.(opcode);
+        // Only repeat idempotent commands. Never start a second calibration.
+        if (![OPCODES.requestControl, OPCODES.setIndoorBikeSimulation, OPCODES.setTargetPower].includes(opcode)) break;
+      }
+      throw new Error("El rodillo no confirmó la orden FTMS.");
+    });
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  async writeOnce(bytesOrView, opcode) {
+    const point = this.controlPoint;
+    if (!point) throw new Error("El punto de control FTMS no está disponible.");
     const value = bytesOrView instanceof DataView ? bytesOrView : new Uint8Array(bytesOrView);
-    const responsePromise = this.waitForResponse(responseOpcode);
+    const response = this.waitForResponse(opcode);
+    let timer;
     try {
-      if (this.controlPoint.writeValueWithResponse) {
-        await this.controlPoint.writeValueWithResponse(value);
-      } else if (this.controlPoint.writeValue) {
-        await this.controlPoint.writeValue(value);
-      } else {
-        await this.controlPoint.writeValueWithoutResponse(value);
-      }
-    } catch (error) {
-      const pending = this.pendingResponses.get(responseOpcode);
-      if (pending) {
-        clearTimeout(pending.timer);
-        this.pendingResponses.delete(responseOpcode);
-      }
-      throw error;
+      const write = point.writeValueWithResponse || point.writeValue || point.writeValueWithoutResponse;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("Bluetooth no responde."));
+          this.disconnect();
+        }, 4000);
+      });
+      const [, result] = await Promise.all([Promise.race([write.call(point, value), timeout]), response]);
+      return result;
+    } finally {
+      clearTimeout(timer);
+      clearTimeout(this.pendingResponses.get(opcode)?.timer);
+      this.pendingResponses.delete(opcode);
     }
-    return responsePromise;
   }
 
   waitForResponse(opcode) {
@@ -248,6 +291,8 @@ export class FtmsTrainer {
   }
 
   handleDisconnect() {
+    if (this.listeners.signal.aborted) return;
+    this.listeners.abort();
     this.server = null;
     this.feature = null;
     this.indoorBikeData = null;

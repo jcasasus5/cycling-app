@@ -19,7 +19,12 @@ const FTP_ZONE_DEFINITIONS = [
 let messageTimer = null;
 let stopObserver;
 let trainerClient = null;
-let gradeCommandPending = false;
+const diagnostics = { drops: 0, recovered: 0, offline: 0, since: null, timeouts: 0, reason: "" };
+let recovery = null;
+let wakeLock = null;
+let requestingLock = false;
+
+
 let targetPowerCommandPending = false;
 
 const state = {
@@ -169,7 +174,9 @@ function setView(view) {
     state.routeDirty = false;
   }
   if (view !== "training" && previousView === "training") {
-    if (state.training?.timer) clearInterval(state.training.timer);
+    if (recovery) disconnectTrainer();
+    if (state.training?.running) neutralizeTrainer();
+    stopRideTimer();
     state.resumeActivity = state.training = null;
     state.routeModalOpen = false;
   }
@@ -195,6 +202,7 @@ async function navigateToView(view, personalOpen = false) {
 }
 
 function render() {
+  syncScreenLock();
   app.setAttribute("aria-busy", state.busyText ? "true" : "false");
   if (state.config?.config_error) {
     document.body.classList.add("auth-screen");
@@ -603,7 +611,7 @@ function renderTraining() {
   syncTrainingFromTrainer();
   const segment = trainingSegment(route, t.km);
   const realGrade = segment?.grade_percent ?? 0;
-  const trainerGrade = applyTrainerGradeSettings(realGrade);
+  const trainerGrade = applyTrainerGradeSettings(realGrade) * (t.ramp ?? 1);
   const altitude = interpolateAltitude(segment, t.km, route.start_altitude_m);
   const paused = !hasLiveTrainerData() || t.speed <= 0.2;
   const progress = route.distance_km > 0 ? Math.min(100, (t.km / route.distance_km) * 100) : 0;
@@ -611,7 +619,11 @@ function renderTraining() {
   const power = paused ? 0 : Math.round(state.trainer.metrics.power_w);
   const connectDisabled = state.trainer.connecting || state.trainer.connected;
   const saveDisabled = t.samples.length ? "" : "disabled";
-  const rideStatus = t.activityId ? "Continuando actividad parcial" : t.running ? (paused ? "Pausada" : "En marcha") : "Preparada";
+  let rideStatus = t.activityId ? "Continuando actividad parcial" : "Preparada";
+  if (t.running) rideStatus = paused ? "Pausada" : "En marcha";
+  if (t.running && !hasLiveTrainerData()) rideStatus = "Esperando datos del rodillo";
+  if (t.ramp === 0) rideStatus = "Pedalea para continuar";
+  if (recovery) rideStatus = state.trainer.status;
   return `
     <section class="page-section training-page">
       <header class="page-header training-hero">
@@ -620,7 +632,7 @@ function renderTraining() {
           ${!route.reconstruction && route.is_owner ? `<button data-action="edit-route" ${t.running || t.samples.length ? "disabled" : ""}>Editar</button>` : ""}
           <button data-action="close-route">Cerrar</button>
           <button data-action="connect-trainer" ${connectDisabled ? "disabled" : ""}>${state.trainer.connecting ? "Conectando..." : state.trainer.connected ? "Rodillo conectado" : "Conectar rodillo"}</button>
-          <button data-action="toggle-training" ${state.trainer.connected ? "" : "disabled"}>${t.running ? "Pausar manual" : "Iniciar"}</button>
+          <button data-action="toggle-training" ${state.trainer.connected || t.running ? "" : "disabled"}>${t.running ? "Pausar manual" : "Iniciar"}</button>
           <button data-action="save-partial" ${saveDisabled}>Guardar parcial</button>
           <button class="primary" data-action="save-completed" ${saveDisabled}>Terminar</button>
         </div>
@@ -651,7 +663,7 @@ function renderTraining() {
             <span class="eyebrow">Conexion FTMS</span>
             <strong>${escapeHtml(state.trainer.status)}</strong>
             <p>${state.trainer.connected ? trainerControlSummary() : "Usa Chrome o Edge y conecta un rodillo Bluetooth FTMS."}</p>
-            ${state.trainer.connected ? `<button data-action="disconnect-trainer">Desconectar</button>` : ""}
+            ${state.trainer.connected || recovery ? `<button data-action="disconnect-trainer">${recovery ? "Cancelar reconexión" : "Desconectar"}</button>` : ""}
           </div>
           <div class="metrics">
             ${metric("Velocidad", `${t.speed.toFixed(1)} km/h`)}
@@ -839,7 +851,7 @@ function renderProfile() {
         </div>
         <div class="actions">
           <button data-action="connect-trainer" ${state.trainer.connecting || state.trainer.connected ? "disabled" : ""}>${state.trainer.connecting ? "Conectando..." : state.trainer.connected ? "Rodillo conectado" : "Conectar rodillo"}</button>
-          <button data-action="disconnect-trainer" ${state.trainer.connected ? "" : "disabled"}>Desconectar</button>
+          <button data-action="disconnect-trainer" ${state.trainer.connected || recovery ? "" : "disabled"}>Desconectar</button>
         </div>
       </header>
       <div class="dashboard-strip">
@@ -1028,10 +1040,11 @@ function renderTrainerSettingsPanel() {
         <span class="eyebrow">Rodillo</span>
         <h3>${escapeHtml(connectedTrainerName())}</h3>
         <p>${escapeHtml(state.trainer.status)}</p>
+        <p data-connection-stats>${escapeHtml(diagnosticText())}</p>
       </div>
       <div class="trainer-settings-actions">
         <button data-action="connect-trainer" ${state.trainer.connecting || state.trainer.connected ? "disabled" : ""}>${state.trainer.connecting ? "Conectando..." : state.trainer.connected ? "Conectado" : "Conectar rodillo"}</button>
-        <button data-action="disconnect-trainer" ${state.trainer.connected ? "" : "disabled"}>Desconectar</button>
+        <button data-action="disconnect-trainer" ${state.trainer.connected || recovery ? "" : "disabled"}>Desconectar</button>
         <button class="primary" data-action="start-calibration" ${calibrationDisabled ? "disabled" : ""}>Calibrar ahora</button>
       </div>
       <div class="metrics">
@@ -1566,79 +1579,215 @@ function resumeActivity() {
   window.scrollTo(0, 0);
 }
 
+function wantsScreen() {
+  return document.visibilityState === "visible" && (state.training?.running || state.profileTest.running);
+}
+
+async function syncScreenLock() {
+  if (!navigator.wakeLock || requestingLock) return;
+  if (!wantsScreen()) {
+    const lock = wakeLock;
+    wakeLock = null;
+    await lock?.release().catch(() => {});
+    return;
+  }
+  if (wakeLock) return;
+  requestingLock = true;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    wakeLock = lock;
+    lock.addEventListener("release", () => {
+      if (wakeLock === lock) wakeLock = null;
+    });
+    if (!wantsScreen()) await lock.release();
+  } catch {
+    // The browser may refuse, for example in battery saver mode.
+  } finally {
+    requestingLock = false;
+  }
+}
+document.addEventListener("visibilitychange", syncScreenLock);
+
+function diagnosticText() {
+  const age = state.trainer.lastDataAt;
+  const offline = diagnostics.offline + (diagnostics.since ? Date.now() - diagnostics.since : 0);
+  return [
+    "Bluetooth FTMS · Esta pestaña",
+    age ? `Último dato hace ${((Date.now() - age) / 1000).toFixed(1)} s` : "Sin datos recientes",
+    `Cortes: ${diagnostics.drops}`,
+    `Reconexiones automáticas: ${diagnostics.recovered}`,
+    `Tiempo sin conexión: ${(offline / 1000).toFixed(1)} s`,
+    `Órdenes sin confirmar: ${diagnostics.timeouts}`,
+    diagnostics.reason && `Último corte: ${diagnostics.reason}`,
+    !diagnostics.since && diagnostics.lastDuration && `${(diagnostics.lastDuration / 1000).toFixed(1)} s`
+  ].filter(Boolean).join(" · ");
+}
+
+function clearTrainer() {
+  Object.assign(state.trainer, {
+    connected: false, connecting: false, hasCadence: false, metrics: emptyTrainerMetrics(),
+    lastDataAt: null, features: null, deviceInfo: null, status: "Rodillo desconectado"
+  });
+  state.calibration = emptyCalibrationState();
+  if (state.profileTest.running) {
+    clearInterval(state.profileTest.timer);
+    Object.assign(state.profileTest, {
+      running: false, timer: null, message: "El rodillo se ha desconectado y el test se ha detenido."
+    });
+  }
+}
+
+function stopRideTimer() {
+  const t = state.training;
+  if (!t) return;
+  clearInterval(t.timer);
+  Object.assign(t, { running: false, timer: null, ramp: null, speed: 0 });
+}
+
+function endOutage() {
+  if (diagnostics.since) {
+    diagnostics.lastDuration = Date.now() - diagnostics.since;
+    diagnostics.offline += diagnostics.lastDuration;
+  }
+  diagnostics.since = null;
+  recovery = null;
+}
+
+function makeClient() {
+  const client = new FtmsTrainer({
+    onData: metrics => {
+      if (trainerClient === client) handleTrainerData(metrics);
+    },
+    onStatus: status => {
+      if (trainerClient === client && !recovery) state.trainer.status = status;
+    },
+    onTimeout: () => diagnostics.timeouts++,
+    onMachineStatus: handleTrainerMachineStatus,
+    onDisconnect: () => {
+      if (trainerClient === client && state.trainer.connected) recoverTrainer("Bluetooth desconectado");
+    }
+  });
+  return client;
+}
+
+function markConnected(client) {
+  Object.assign(state.trainer, {
+    connected: true, connecting: false, features: client.features, deviceInfo: client.deviceInfo,
+    status: `Conectado a ${client.device.name || "rodillo FTMS"}`
+  });
+  endOutage();
+}
+
 async function connectTrainer() {
   if (state.trainer.connecting || state.trainer.connected) return;
   state.trainer.connecting = true;
   state.trainer.status = "Preparando Bluetooth...";
   await withLoading("Conectando con el rodillo...", async () => {
+    const client = trainerClient = makeClient();
     try {
-      trainerClient = new FtmsTrainer({
-        onData: handleTrainerData,
-        onStatus: (status) => {
-          state.trainer.status = status;
-          render();
-        },
-        onMachineStatus: handleTrainerMachineStatus,
-        onDisconnect: () => {
-          state.trainer.connected = false;
-          state.trainer.connecting = false;
-          state.trainer.metrics = emptyTrainerMetrics();
-          state.trainer.lastDataAt = null;
-          state.trainer.features = null;
-          state.trainer.deviceInfo = null;
-          state.calibration = emptyCalibrationState();
-          if (state.training?.running) {
-            state.training.running = false;
-            clearInterval(state.training.timer);
-            state.training.timer = null;
-          }
-          if (state.profileTest.running) {
-            clearInterval(state.profileTest.timer);
-            state.profileTest = {
-              ...state.profileTest,
-              running: false,
-              timer: null,
-              message: "El rodillo se ha desconectado y el test se ha detenido."
-            };
-          }
-          render();
-        }
-      });
-      await trainerClient.connect();
-      state.trainer.connected = true;
-      state.trainer.connecting = false;
-      state.trainer.features = trainerClient.features;
-      state.trainer.deviceInfo = trainerClient.deviceInfo;
-      await sendCurrentGradeToTrainer(true);
+      await client.connect();
+      if (!client.connected) throw new Error("Rodillo desconectado");
+      markConnected(client);
       showMessage(state.trainer.features?.simulationParameters === false
         ? "Rodillo conectado. Registra datos y ERG si está disponible, pero no anuncia control FTMS de pendiente."
         : "Rodillo conectado. Ya puedes iniciar el entrenamiento.");
     } catch (error) {
-      state.trainer.connected = false;
-      state.trainer.connecting = false;
-      state.trainer.status = "Rodillo no conectado";
+      trainerClient = null;
+      await client.disconnect();
+      clearTrainer();
       showMessage(error.message);
     }
   });
 }
 
-async function disconnectTrainer() {
-  if (!trainerClient) return;
-  await withLoading("Desconectando rodillo...", async () => {
-    await trainerClient.disconnect();
-    trainerClient = null;
-    state.trainer.connected = false;
-    state.trainer.connecting = false;
-    state.trainer.status = "Rodillo no conectado";
-    state.trainer.metrics = emptyTrainerMetrics();
-    state.trainer.lastDataAt = null;
-    state.trainer.features = null;
-    state.trainer.deviceInfo = null;
-    state.calibration = emptyCalibrationState();
-  });
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function recoverTrainer(reason) {
+  if (recovery || !state.trainer.connected) return;
+  const previous = trainerClient;
+  const device = previous.device;
+  const ride = state.training?.running ? state.training : null;
+  const token = recovery = {};
+  diagnostics.drops++;
+  diagnostics.reason = reason;
+  diagnostics.since = Date.now();
+  trainerClient = null;
+  clearTrainer();
+  if (ride) ride.speed = 0;
+  state.trainer.connecting = true;
+  previous.disconnect();
+  for (const [index, seconds] of [1, 2, 4, 8].entries()) {
+    state.trainer.status = `Reconectando con el rodillo… ${index + 1}/4`;
+    render();
+    await delay(seconds * 1000);
+    if (recovery !== token) return;
+    const client = trainerClient = makeClient();
+    let timeout;
+    try {
+      const restore = async () => {
+        await client.connect(device);
+        if (trainerClient !== client || recovery !== token || !client.connected) throw new Error("Conexión interrumpida");
+        if (ride && ride === state.training && ride.running) {
+          await client.start();
+          if (client.features.simulationParameters !== false) await client.setGrade(0, { force: true });
+          // A connected GATT server alone doesn't mean notifications are flowing.
+          while (trainerClient === client && client.connected && !state.trainer.lastDataAt) await delay(200);
+        }
+      };
+      await Promise.race([restore(), new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Sin respuesta del rodillo")), 12000);
+      })]);
+      if (recovery !== token) return;
+      if (!client.connected) throw new Error("Rodillo desconectado");
+      if (ride && ride === state.training && ride.running) ride.ramp = 0;
+      diagnostics.recovered++;
+      markConnected(client);
+      showMessage("Rodillo reconectado.");
+      render();
+      return;
+    } catch (error) {
+      if (recovery !== token) return;
+      trainerClient = null;
+      client.disconnect();
+      state.trainer.lastDataAt = null;
+      state.trainer.hasCadence = false;
+      state.trainer.metrics = emptyTrainerMetrics();
+      diagnostics.reason = reason + " · " + error.message;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  endOutage();
+  clearTrainer();
+  stopRideTimer();
+  state.trainer.status = "No se pudo reconectar. Pulsa Conectar rodillo para volver a intentarlo.";
+  render();
 }
 
+async function disconnectTrainer() {
+  const client = trainerClient;
+  trainerClient = null;
+  endOutage();
+  stopRideTimer();
+  clearTrainer();
+  await client?.disconnect();
+  render();
+}
+
+setInterval(() => {
+  const panel = document.querySelector("[data-connection-stats]");
+  if (panel) panel.textContent = diagnosticText();
+  const t = state.training;
+  if (!state.trainer.connected || !t?.running || document.hidden) return;
+  const last = state.trainer.lastDataAt;
+  // Silence after movement, not a series of valid samples at zero speed.
+  if (Date.now() - Math.max(last || 0, t.monitorSince) >= 8000 && (!last || state.trainer.metrics.speed_kph > 0.2)) {
+    recoverTrainer("Sin datos durante 8 s");
+  }
+}, 1000);
+
 function handleTrainerData(metrics) {
+  if (metrics.cadence_rpm != null) state.trainer.hasCadence = true;
   state.trainer.metrics = {
     ...state.trainer.metrics,
     ...metrics
@@ -1736,38 +1885,58 @@ function formatCalibrationSpeedTarget(calibration) {
 }
 
 async function toggleTraining() {
+  if (recovery && state.training.running) return disconnectTrainer();
   if (!state.trainer.connected) {
     showMessage("Conecta un rodillo Bluetooth FTMS antes de iniciar.");
     return;
   }
   if (!state.training.running) {
+    if (state.profileTest.running) {
+      showMessage("Termina el test FTP antes de iniciar la ruta.");
+      render();
+      return;
+    }
     await withLoading("Iniciando entrenamiento...", async () => {
-      await trainerClient?.start();
+      const client = trainerClient;
+      await client.start();
       await sendCurrentGradeToTrainer(true);
+      if (client !== trainerClient || !client.connected) return;
       delete state.training.preview;
       state.training.running = true;
+      state.training.monitorSince = Date.now();
       state.training.timer = setInterval(() => {
         tickTraining();
       }, 1000);
     });
   } else {
-    state.training.running = false;
-    clearInterval(state.training.timer);
-    state.training.timer = null;
+    stopRideTimer();
     neutralizeTrainer().catch((error) => showMessage(error.message));
     render();
   }
 }
 
-async function tickTraining() {
+function tickTraining() {
+  if (!state.training?.running || recovery || !state.trainer.connected) return;
   const route = state.selectedRoute;
   const t = state.training;
   syncTrainingFromTrainer();
-  const paused = !hasLiveTrainerData() || t.speed <= 0.2;
+  if (!hasLiveTrainerData()) {
+    render();
+    return;
+  }
+  const paused = t.speed <= 0.2;
   const segment = trainingSegment(route, t.km);
   const grade = applyTrainerGradeSettings(segment?.grade_percent ?? 0);
   const altitude = interpolateAltitude(segment, t.km, route.start_altitude_m);
-  await sendCurrentGradeToTrainer();
+  if (t.ramp != null) {
+    if (paused || (state.trainer.hasCadence && !state.trainer.metrics.cadence_rpm)) {
+      render();
+      return;
+    }
+    t.ramp = Math.min(1, t.ramp + 0.2);
+  }
+  // Recording and rendering must not wait on Bluetooth I/O.
+  sendCurrentGradeToTrainer();
   const sample = {
     timestamp_ms: Date.now(),
     elapsed_seconds: t.elapsed + 1,
@@ -1775,10 +1944,11 @@ async function tickTraining() {
     speed_kph: paused ? 0 : t.speed,
     cadence_rpm: paused ? 0 : Math.round(state.trainer.metrics.cadence_rpm),
     power_w: paused ? 0 : Math.round(state.trainer.metrics.power_w),
-    grade_percent: grade,
+    grade_percent: grade * (t.ramp ?? 1),
     altitude_m: altitude,
     paused
   };
+  if (t.ramp === 1) t.ramp = null;
   t.samples.push(sample);
   t.elapsed += 1;
   if (!paused) {
@@ -1808,16 +1978,13 @@ function hasLiveTrainerData() {
 async function sendCurrentGradeToTrainer(force = false) {
   if (!trainerClient?.connected || !state.selectedRoute || !state.training) return;
   if (state.trainer.features?.simulationParameters === false) return;
-  if (gradeCommandPending) return;
+  const client = trainerClient;
   const segment = trainingSegment(state.selectedRoute, state.training.km);
   const grade = applyTrainerGradeSettings(segment?.grade_percent ?? 0);
-  gradeCommandPending = true;
   try {
-    await trainerClient.setGrade(grade, { force });
+    await client.setGrade(grade * (state.training.ramp ?? 1), { force });
   } catch (error) {
-    showMessage(error.message);
-  } finally {
-    gradeCommandPending = false;
+    if (trainerClient === client) showMessage(error.message);
   }
 }
 
@@ -1829,8 +1996,9 @@ async function saveActivity(status) {
   state.busyText = status === "completed" ? "Guardando actividad completada..." : "Guardando actividad parcial...";
   render();
   try {
-    if (t.timer) clearInterval(t.timer);
-    t.running = false;
+    if (recovery) await disconnectTrainer();
+    stopRideTimer();
+    syncScreenLock();
     await neutralizeTrainer();
     const activeSamples = t.samples.filter((sample) => !sample.paused);
     const averages = calculateAverages(activeSamples);
@@ -1927,8 +2095,10 @@ async function startFtpTest(mode = "ramp") {
   render();
 
   const started = await withLoading("Preparando test FTP...", async () => {
+    const test = state.profileTest;
     await trainerClient.start();
-    await sendTargetPowerToTrainer(state.profileTest.targetPowerW, true);
+    await sendTargetPowerToTrainer(test.targetPowerW, true);
+    if (state.profileTest !== test || !test.running) return false;
     state.profileTest.timer = setInterval(() => {
       tickFtpTest().catch((error) => showMessage(error.message));
     }, 1000);
