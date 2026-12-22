@@ -17,6 +17,7 @@ export function trainerProfile(info, settings) {
   const manual = settings.trainer_max_grade;
   return {
     nominal,
+    min: settings.enable_negative_grades ? -(settings.trainer_descent_limit || Infinity) : 0,
     max: Math.min(manual || Infinity, nominal ?? Infinity),
     motor: match?.[2]
   };
@@ -53,7 +54,7 @@ export function resistanceGrade(grade, settings, profile, metrics, speed) {
   const target = grade * settings.trainer_difficulty / 100;
   if (target >= 0) return Math.min(profile.max, target);
   if (!settings.enable_negative_grades) return 0;
-  const downhill = Math.max(-settings.trainer_descent_limit, target);
+  const downhill = Math.max(profile.min, target);
   if (profile.motor || !(metrics.cadence_rpm > 0 || metrics.power_w > 0)) return downhill;
   const ratio = (metrics.speed_kph || 0) / Math.max(1, speed);
   const engagement = Math.min(1, Math.max(0, (ratio - 0.75) / 0.25));

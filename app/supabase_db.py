@@ -297,7 +297,7 @@ def get_settings(auth: AuthContext) -> AppSettings:
         bike_weight_kg=row.get("bike_weight_kg", 9),
         trainer_difficulty=row.get("trainer_difficulty", 100),
         trainer_max_grade=row.get("trainer_max_grade", 0),
-        trainer_descent_limit=row.get("trainer_descent_limit", 10),
+        trainer_descent_limit=row.get("trainer_descent_limit", 0),
         ftp_w=row.get("ftp_w") or 0,
         ftp_updated_at=row.get("ftp_updated_at") or "",
         ftp_method=row.get("ftp_method") or "",

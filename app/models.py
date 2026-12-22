@@ -128,7 +128,7 @@ class RideSettings(BaseModel):
     bike_weight_kg: float = Field(default=9, ge=1, le=80)
     trainer_difficulty: int = Field(default=100, ge=0, le=100)
     trainer_max_grade: float = Field(default=0, ge=0, le=50)
-    trainer_descent_limit: float = Field(default=10, ge=0, le=50)
+    trainer_descent_limit: float = Field(default=0, ge=0, le=50)
 
 
 class AppSettings(RideSettings):

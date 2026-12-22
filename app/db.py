@@ -114,6 +114,14 @@ def init_db() -> None:
         _ensure_sqlite_column(conn, "activities", "strava_status", "TEXT NOT NULL DEFAULT ''")
         _ensure_sqlite_column(conn, "activities", "strava_error", "TEXT NOT NULL DEFAULT ''")
         _ensure_sqlite_column(conn, "routes", "is_public", "INTEGER NOT NULL DEFAULT 0")
+        # Apply the change of descent defaults once, preserving future manual 10% limits.
+        if conn.execute("INSERT OR IGNORE INTO app_settings VALUES ('automatic_descents_v1', '1')").rowcount:
+            conn.execute("""
+                INSERT OR REPLACE INTO app_settings (key, value)
+                SELECT 'enable_negative_grades', 'false' FROM app_settings
+                WHERE key = 'trainer_descent_limit' AND CAST(value AS REAL) = 0
+            """)
+            conn.execute("DELETE FROM app_settings WHERE key = 'trainer_descent_limit' AND CAST(value AS REAL) = 10")
         conn.execute("UPDATE routes SET is_public = 0 WHERE is_public <> 0")
         _ensure_sqlite_column(conn, "activities", "route_name", "TEXT NOT NULL DEFAULT ''")
         conn.execute("""

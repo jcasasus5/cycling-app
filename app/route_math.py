@@ -18,7 +18,9 @@ def get_segment_at_km(segments: list[RouteSegment], km: float) -> RouteSegment |
 def apply_trainer_grade_settings(grade_percent: float, settings: AppSettings) -> float:
     target = grade_percent * settings.trainer_difficulty / 100
     if target < 0:
-        return max(target, -settings.trainer_descent_limit) if settings.enable_negative_grades else 0
+        if not settings.enable_negative_grades:
+            return 0
+        return max(target, -settings.trainer_descent_limit) if settings.trainer_descent_limit else target
     return min(target, settings.trainer_max_grade) if settings.trainer_max_grade else target
 
 

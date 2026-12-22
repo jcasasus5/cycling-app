@@ -36,3 +36,8 @@ def test_calculate_averages():
             {"speed_kph": 0, "cadence_rpm": 0, "power_w": 0, "paused": True},
         ]
     ) == {"avg_power_w": 250, "max_power_w": 300, "avg_cadence_rpm": 85, "avg_speed_kph": 25}
+
+
+def test_automatic_and_manual_descents():
+    assert apply_trainer_grade_settings(-18, AppSettings()) == -18
+    assert apply_trainer_grade_settings(-18, AppSettings(trainer_descent_limit=10)) == -10

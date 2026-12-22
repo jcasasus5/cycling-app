@@ -54,3 +54,17 @@ def test_get_settings_reads_legacy_capitalized_boolean(tmp_path):
         assert settings.enable_negative_grades is True
     finally:
         db.DB_PATH = original_db_path
+
+
+def test_legacy_descent_defaults_change_only_once(tmp_path, monkeypatch):
+    for old, expected, enabled in [(10, 0, True), (0, 0, False), (6, 6, True)]:
+        monkeypatch.setattr(db, "DB_PATH", tmp_path / f"legacy-{old}.db")
+        with db.connect() as conn:
+            conn.execute("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            conn.execute("INSERT INTO app_settings VALUES ('trainer_descent_limit', ?)", (old,))
+        db.init_db()
+        assert db.get_settings().trainer_descent_limit == expected
+        assert db.get_settings().enable_negative_grades is enabled
+        db.update_settings(AppSettings(trainer_descent_limit=10))
+        db.init_db()
+        assert db.get_settings().trainer_descent_limit == 10

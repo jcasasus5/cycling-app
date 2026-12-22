@@ -779,7 +779,7 @@ function renderSettings() {
         <label>Peso de la bici (kg)<input type="number" required min="1" max="80" step="0.1" name="bike_weight_kg" value="${s.bike_weight_kg}" /><small>Incluye el equipo que llevas en la bici.</small></label>
         <label>Dificultad · <output data-difficulty>${s.trainer_difficulty} %</output><input type="range" min="0" max="100" step="1" name="trainer_difficulty" value="${s.trainer_difficulty}" /><small>Al 50 %, una subida del 12 % se siente como un 6 %.</small></label>
         <label>Máximo de subida (%)<input type="number" min="0" max="50" step="0.1" name="trainer_max_grade" placeholder="Automático" value="${s.trainer_max_grade || ""}" /><small>Déjalo vacío para usar el perfil detectado. Si no se reconoce, indica el máximo de tu modelo.</small></label>
-        <label>Máximo de bajada (%)<input type="number" required min="0" max="50" step="0.1" name="trainer_descent_limit" value="${s.trainer_descent_limit}" /><small>Usa 5 para limitar la orden al −5 %. La gravedad se mantiene.</small></label>
+        <label>Máximo de bajada (%)<input type="number" min="0" max="50" step="0.1" name="trainer_descent_limit" placeholder="Automático" value="${s.trainer_descent_limit || ""}" /><small>Vacío para ajustar al rodillo. Usa 5 para limitar la orden al −5 %. La gravedad se mantiene.</small></label>
         <label class="check settings-row-start"><input type="checkbox" name="enable_negative_grades" ${s.enable_negative_grades ? "checked" : ""} /> Enviar pendientes negativas al rodillo</label>
       </div>
       ${state.config.auth_enabled ? `
@@ -1040,6 +1040,7 @@ function renderFtpHistory() {
 function renderTrainerSettingsPanel() {
   const profile = trainerProfile(state.trainer.deviceInfo, state.settings);
   const limit = Math.min(profile.max, state.trainer.learnedMax ?? Infinity);
+  const descent = Math.max(profile.min, state.trainer.learnedMin ?? -Infinity);
   const metrics = state.trainer.metrics;
   const calibrationDisabled = !state.trainer.connected || state.trainer.features?.spinDownControl === false;
   const features = state.trainer.features;
@@ -1049,7 +1050,7 @@ function renderTrainerSettingsPanel() {
         <span class="eyebrow">Rodillo</span>
         <h3>${escapeHtml(connectedTrainerName())}</h3>
         <p>${escapeHtml(state.trainer.status)}</p>
-        ${state.trainer.connected ? `<p>Subida · ${Number.isFinite(limit) ? limit + " % máximo" : "Límite desconocido"} · Descenso motorizado · ${profile.motor == null ? "Sin identificar" : profile.motor ? "Sí" : "No"}</p>` : ""}
+        ${state.trainer.connected ? `<p>Subida · ${Number.isFinite(limit) ? limit + " % máximo" : "Límite desconocido"} · Bajada · ${Number.isFinite(descent) ? descent + " %" : "Automática"} · Descenso motorizado · ${profile.motor == null ? "Sin identificar" : profile.motor ? "Sí" : "No"}</p>` : ""}
         <p data-connection-stats>${escapeHtml(diagnosticText())}</p>
       </div>
       <div class="trainer-settings-actions">
@@ -1701,7 +1702,7 @@ async function connectTrainer() {
       await client.connect();
       if (!client.connected) throw new Error("Rodillo desconectado");
       state.trainer.learnedMax = null;
-      state.trainer.rejectsDescent = false;
+      state.trainer.learnedMin = null;
       markConnected(client);
       showMessage(state.trainer.features?.simulationParameters === false
         ? "Rodillo conectado. Registra datos y ERG si está disponible, pero no anuncia control FTMS de pendiente."
@@ -2008,9 +2009,9 @@ async function sendCurrentGradeToTrainer(force = false) {
   const trainer = state.trainer;
   const profile = trainerProfile(trainer.deviceInfo, state.settings);
   profile.max = Math.min(profile.max, trainer.learnedMax ?? Infinity);
+  profile.min = Math.max(profile.min, trainer.learnedMin ?? -Infinity);
   const target = resistanceGrade(segment?.grade_percent ?? 0, state.settings, profile, trainer.metrics, t.speed);
-  const min = trainer.rejectsDescent ? 0 : -state.settings.trainer_descent_limit;
-  const grade = Math.max(min, Math.min(profile.max, smoothGrade(client.lastGrade ?? 0, target * (t.ramp ?? 1))));
+  const grade = Math.max(profile.min, Math.min(profile.max, smoothGrade(client.lastGrade ?? 0, target * (t.ramp ?? 1))));
   try {
     await client.setGrade(grade, { force });
     if (client === trainerClient && state.training === t && state.view === "training") {
@@ -2023,7 +2024,7 @@ async function sendCurrentGradeToTrainer(force = false) {
     if (trainerClient !== client || t !== state.training || (!force && !t.running)) return;
     if (error.ftmsResult === 3 && grade !== 0) {
       // Invalid parameter, not a radio timeout. Back off for this device only.
-      if (grade < 0) trainer.rejectsDescent = true;
+      if (grade < 0) trainer.learnedMin = Math.min(0, Math.floor(grade) + 1);
       else trainer.learnedMax = Math.max(0, Math.ceil(grade) - 1);
       showMessage("El rodillo ha rechazado la pendiente. Ajustando el límite de esta conexión.");
     } else showMessage(error.message);
