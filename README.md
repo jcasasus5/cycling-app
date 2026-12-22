@@ -58,6 +58,9 @@ Cada fabricante puede presentar una secuencia distinta. Si el rodillo no anuncia
 - Guardado de actividades parciales o completadas.
 - Historial de actividades con distancia, desnivel, potencia, cadencia y velocidad.
 - Conexion OAuth por usuario con Strava y subida automatica de actividades completadas como `VirtualRide`.
+- Perfil con FTP, peso, zonas de potencia y evolucion. Incluye un ramp test y un test de 20 minutos guiados.
+- Zona de potencia en vivo durante la ruta, con la media de los ultimos 10 segundos.
+- Aviso cuando una actividad de los ultimos 90 dias demuestra un FTP mayor (media de 60 minutos o 95% de la de 20). Tu decides si usarlo.
 - Ajustes de pendientes negativas y peso del ciclista.
 
 ## Requisitos

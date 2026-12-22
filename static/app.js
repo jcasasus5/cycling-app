@@ -1,5 +1,6 @@
 import { simulateSecond, trainerProfile, resistanceGrade, smoothGrade } from "./ride-physics.js";
 import { averageGrade, climbStops, alignClimbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=6";
+import { powerZones, estimateFtp, rampExhausted, zoneFor, recentPower, raisesFtp } from "./ftp.js";
 import { FtmsTrainer } from "./ftms-trainer.js";
 
 const app = document.querySelector("#app");
@@ -8,15 +9,6 @@ const MESSAGE_DURATION_MS = 4600;
 const SESSION_STORAGE_KEY = "cycling-app-supabase-session";
 const STRAVA_OAUTH_STATE_KEY = "cycling-app-strava-oauth-state";
 const FTP_TEST_HISTORY_LIMIT = 12;
-const FTP_ZONE_DEFINITIONS = [
-  ["Z1", "Recuperacion", 0, 0.55],
-  ["Z2", "Resistencia", 0.55, 0.75],
-  ["Z3", "Tempo", 0.76, 0.87],
-  ["SS", "Sweet Spot", 0.88, 0.94],
-  ["Z4", "Umbral", 0.95, 1.05],
-  ["Z5", "VO2 Max", 1.06, 1.2],
-  ["Z6", "Anaerobico", 1.21, null]
-];
 let messageTimer = null;
 let stopObserver;
 let trainerClient = null;
@@ -56,6 +48,7 @@ const state = {
   },
   calibration: emptyCalibrationState(),
   profileTest: emptyProfileTestState(),
+  ftpSuggestion: null,
   resumeActivity: null,
   routeModalOpen: false,
   activityModalOpen: false,
@@ -163,6 +156,71 @@ async function refresh() {
   state.activities = activities;
   state.settings = settings;
   state.strava = stravaConnection;
+  loadFtpSuggestion();
+}
+
+function ftpSeenKey() {
+  return `cycling-app-ftp-seen:${state.session?.user?.id ?? "local"}`;
+}
+
+function ftpSuggestionSince() {
+  return Math.max(Date.parse(state.settings?.ftp_updated_at) || 0, Number(localStorage.getItem(ftpSeenKey())) || 0);
+}
+
+// Optional extra: it must neither delay nor break loading the app.
+async function loadFtpSuggestion() {
+  const key = ftpSeenKey();
+  const since = ftpSuggestionSince();
+  const effort = await api(`/api/ride-effort?since=${since}`).catch(() => null);
+  if (!state.settings || key !== ftpSeenKey() || since !== ftpSuggestionSince()) return;
+  const previous = state.ftpSuggestion;
+  state.ftpSuggestion = raisesFtp(effort, currentFtp()) ? effort : null;
+  if (!previous && !state.ftpSuggestion) return;
+  if (["activities", "profile"].includes(state.view) && !state.busyText && !state.profileTest.running
+    && !app.querySelector(".profile-form :focus")) render();
+}
+
+function renderFtpSuggestion() {
+  const effort = state.ftpSuggestion;
+  if (!effort) return "";
+  const ftp = currentFtp();
+  const date = new Date(effort.ended_ms).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+  return `
+    <div class="integration-result ftp-result success">
+      <div>
+        <strong>Tu FTP es de al menos ${effort.ftp_w} W${ftp ? ` · ${formatChange(effort.ftp_w - ftp)}` : ""}</strong>
+        <p>Mantuviste ${effort.power_w} W durante ${effort.minutes} min en ${escapeHtml(effort.route_name)}, el ${date}.${ftp ? "" : " Úsalo como punto de partida hasta que hagas un test."}</p>
+      </div>
+      <div class="actions">
+        <button data-action="dismiss-ftp-suggestion">Descartar</button>
+        <button class="primary" data-action="use-ftp-suggestion">Usar ${effort.ftp_w} W</button>
+      </div>
+    </div>
+  `;
+}
+
+// Marked with the current time: the same ride holds other efforts just below the best.
+function markFtpSuggestionSeen() {
+  localStorage.setItem(ftpSeenKey(), String(Date.now()));
+  state.ftpSuggestion = null;
+}
+
+async function applyFtpSuggestion() {
+  const effort = state.ftpSuggestion;
+  await withLoading("Guardando FTP...", async () => {
+    await saveFtpResult({
+      method: "ride",
+      ftp_w: effort.ftp_w,
+      source_power_w: effort.power_w,
+      duration_seconds: effort.minutes * 60,
+      completed_at: new Date(effort.ended_ms).toISOString(),
+      reason: "ride",
+      sample_count: 0
+    });
+    markFtpSuggestionSeen();
+    state.profileTest.result = null;
+    showMessage(`FTP actualizado a ${effort.ftp_w} W.`);
+  });
 }
 
 function setView(view) {
@@ -251,6 +309,7 @@ function render() {
 
   mountRide(app.querySelector("[data-climb-stage]"), state.training, state.selectedRoute?.reconstruction,
     () => Number(state.trainer.metrics.cadence_rpm) || 0);
+  if (state.view === "profile") updateProfileLive();
   bindEvents();
   drawCharts();
 }
@@ -427,6 +486,7 @@ async function logout() {
     state.routes = [];
     state.activities = [];
     state.settings = null;
+    state.ftpSuggestion = null;
     state.selectedRoute = null;
     state.selectedActivity = null;
     state.authMode = "login";
@@ -462,7 +522,7 @@ function showMessage(message) {
   messageTimer = setTimeout(() => {
     state.message = "";
     messageTimer = null;
-    if (state.view === "settings") app.querySelector(".toast")?.remove();
+    if (["settings", "profile"].includes(state.view)) app.querySelector(".toast")?.remove();
     else render();
   }, MESSAGE_DURATION_MS);
 }
@@ -671,6 +731,7 @@ function renderTraining() {
             ${metric("Velocidad", `${t.speed.toFixed(1)} km/h`)}
             ${metric("Cadencia", `${cadence} rpm`)}
             ${metric("Potencia", `${power} W`)}
+            ${currentFtp() ? metric("Zona", t.zone ? `${t.zone.code} ${t.zone.label}` : "—") : ""}
             ${metric("Pendiente del rodillo", `<span data-trainer-grade>${gradeText}</span>`)}
           </div>
         </aside>
@@ -717,6 +778,7 @@ function renderActivities() {
         ${metric("Desnivel", `${Math.round(totalElevation)} m+`)}
         ${metric("Mayor potencia", `${maxPower} W`)}
       </div>
+      ${renderFtpSuggestion()}
       <div class="grid-list">${cards}</div>
       ${state.activities.length ? "" : `<div class="empty-state"><strong>No hay actividades guardadas</strong><button class="primary" data-view-action="routes">Ver rutas</button></div>`}
     </section>
@@ -843,198 +905,191 @@ function renderStravaActivityMessage(activity) {
 }
 
 function renderProfile() {
+  const t = state.profileTest;
+  if (t.running) return `<section class="page-section profile-page">${renderRunningTest(t)}</section>`;
   const ftp = currentFtp();
-  const weight = Number(state.settings?.rider_weight_kg || 0);
-  const wattsPerKg = ftp && weight ? (ftp / weight).toFixed(2) : "-";
-  const updatedAt = state.settings?.ftp_updated_at ? new Date(state.settings.ftp_updated_at).toLocaleDateString("es-ES") : "Sin test";
-  const method = formatFtpMethod(state.settings?.ftp_method || "");
+  const s = state.settings;
+  const details = [`${(ftp / s.rider_weight_kg).toFixed(2)} W/kg`, formatFtpMethod(s.ftp_method), s.ftp_updated_at && formatAge(s.ftp_updated_at)];
   return `
     <section class="page-section profile-page">
       <header class="page-header profile-hero">
         <div>
-          <span class="eyebrow">Perfil</span>
-          <h2>FTP y zonas</h2>
-          <p>${ftp ? `${ftp} W · ${wattsPerKg} W/kg · ${method}` : "Sin FTP guardado"}</p>
+          <span class="eyebrow">Tu FTP</span>
+          <h2>${ftp ? `${ftp} W` : "Sin medir"}</h2>
+          <p>${ftp ? details.filter(Boolean).map(escapeHtml).join(" · ") : "Haz un test o escribe tu FTP si ya lo conoces. Con él se calculan tus zonas."}</p>
         </div>
-        <div class="actions">
-          <button data-action="connect-trainer" ${state.trainer.connecting || state.trainer.connected ? "disabled" : ""}>${state.trainer.connecting ? "Conectando..." : state.trainer.connected ? "Rodillo conectado" : "Conectar rodillo"}</button>
-          <button data-action="disconnect-trainer" ${state.trainer.connected || recovery ? "" : "disabled"}>Desconectar</button>
-        </div>
+        <form class="profile-form" novalidate>
+          <label>FTP (W)<input type="number" inputmode="numeric" ${ftp ? "required" : ""} min="1" max="999" step="1" name="profile_ftp" value="${ftp || ""}" placeholder="Ej. 220" /></label>
+          <label>Peso (kg)<input type="number" inputmode="decimal" required min="20" max="300" step="0.1" name="profile_weight" value="${s.rider_weight_kg}" /></label>
+          <button>Guardar</button>
+        </form>
       </header>
-      <div class="dashboard-strip">
-        ${metric("FTP actual", ftp ? `${ftp} W` : "-")}
-        ${metric("Potencia/peso", wattsPerKg === "-" ? "-" : `${wattsPerKg} W/kg`)}
-        ${metric("Ultimo test", updatedAt)}
-        ${metric("Metodo", method || "-")}
-      </div>
-      <div class="profile-layout">
-        <div class="profile-main">
-          ${renderFtpTestPanel()}
-          ${renderPowerZones(ftp)}
-        </div>
-        <aside class="profile-side">
-          ${renderManualFtpPanel()}
-          ${renderProfileTrainerPanel()}
-          ${renderFtpHistory()}
-        </aside>
-      </div>
+      ${t.result ? renderFtpResult(t) : ""}
+      ${renderFtpSuggestion()}
+      ${ftp ? `<div class="profile-layout">${renderPowerZones(ftp)}${renderFtpHistory()}</div>` : ""}
+      ${renderFtpTestPanel(t)}
     </section>
   `;
 }
 
-function renderFtpTestPanel() {
-  const t = state.profileTest;
-  const running = t.running;
-  const mode = t.mode || "ramp";
-  const phaseLabel = formatTestPhase(t.phase);
-  const elapsed = running || t.phase === "done" ? formatSeconds(t.elapsed) : "-";
-  const phaseElapsed = running ? formatSeconds(t.phaseElapsed) : "-";
-  const target = t.targetPowerW ? `${t.targetPowerW} W` : "Libre";
-  const currentPower = Math.round(state.trainer.metrics.power_w || 0);
-  const currentCadence = Math.round(state.trainer.metrics.cadence_rpm || 0);
-  const bestMinute = bestRollingAverage(t.samples.filter((sample) => sample.phase === "test"), 60);
-  const liveRampFtp = mode === "ramp" && bestMinute ? Math.round(bestMinute * 0.75) : 0;
-  const testPower = t.samples.filter((sample) => sample.phase === "test").map((sample) => sample.power_w);
-  const liveTwentyFtp = mode === "twenty" && testPower.length ? Math.round(average(testPower) * 0.95) : 0;
-  const liveEstimate = liveRampFtp || liveTwentyFtp;
-  const ergStatus = t.ergAttempted ? (t.ergEnabled ? "ERG activo" : "Objetivo manual") : "Pendiente";
+function renderFtpTestPanel(t) {
+  const { connected, connecting, features } = state.trainer;
+  const start = rampStartPower();
+  const option = (mode, title, duration, text) => `
+    <button class="test-option" aria-pressed="${t.mode === mode}" data-action="select-ftp-test" data-test-mode="${mode}">
+      <span><strong>${title}</strong><small>${duration}</small></span>
+      <span>${text}</span>
+    </button>`;
   return `
     <div class="panel ftp-test-panel">
-      <div class="form-section-title">
-        <div>
-          <span class="eyebrow">Test guiado</span>
-          <h3>${running ? `${formatFtpMethod(mode)} en marcha` : "Elige un protocolo"}</h3>
-          <p>${escapeHtml(t.message || "Calienta el rodillo, conéctalo y usa un protocolo repetible para comparar tu forma.")}</p>
+      <div class="panel-heading">
+        <h3>Medir tu FTP</h3>
+        <p>${escapeHtml(t.message || "Repite siempre el mismo test para poder comparar resultados.")}</p>
+      </div>
+      <div class="test-options">
+        ${option("ramp", "Ramp test", "Unos 20 min", `5 min de calentamiento. Después ${start} W y ${rampStepPower()} W más cada minuto, hasta que no puedas seguir. Tu FTP es el 75 % del mejor minuto.`)}
+        ${option("twenty", "20 minutos", "30 min", "10 min de calentamiento y 20 min a la potencia más alta que puedas mantener, sin objetivo del rodillo. Tu FTP es el 95 % de la media.")}
+      </div>
+      <div class="test-footer">
+        <p>${connected
+          ? `${escapeHtml(connectedTrainerName())} · <span data-live="power"></span> · <span data-live="cadence"></span>${features?.targetPower === false ? "<br>No anuncia modo ERG. Tendrás que ajustar tú la potencia al objetivo." : ""}`
+          : escapeHtml(connecting ? state.trainer.status : "Conecta el rodillo para empezar.")}</p>
+        <div class="actions">
+          ${connected || recovery ? `<button data-action="disconnect-trainer">Desconectar</button>` : ""}
+          ${connected
+            ? `<button class="primary" data-action="start-ftp-test">Iniciar ${formatFtpMethod(t.mode)}</button>`
+            : `<button class="primary" data-action="connect-trainer" ${connecting ? "disabled" : ""}>${connecting ? "Conectando..." : "Conectar rodillo"}</button>`}
         </div>
-        <span class="status-chip ${running ? "partial" : ""}">${running ? phaseLabel : "Listo"}</span>
       </div>
-      <div class="test-selector">
-        <button class="${mode === "ramp" ? "active" : ""}" data-action="select-ftp-test" data-test-mode="ramp" ${running ? "disabled" : ""}>Ramp test</button>
-        <button class="${mode === "twenty" ? "active" : ""}" data-action="select-ftp-test" data-test-mode="twenty" ${running ? "disabled" : ""}>20 min</button>
+    </div>
+  `;
+}
+
+function renderRunningTest(t) {
+  return `
+    <div class="panel running-test">
+      <div class="panel-heading">
+        <h3>${formatFtpMethod(t.mode)}${t.phase === "warmup" ? " · Calentamiento" : ""}</h3>
+        <p data-live="message"></p>
       </div>
-      <div class="protocol-box">
-        ${mode === "ramp" ? renderRampProtocol() : renderTwentyProtocol()}
+      <div class="running-power">
+        <div><span>Potencia</span><strong data-live="power"></strong></div>
+        <div><span>Objetivo</span><strong data-live="target"></strong></div>
+        <div><span>Cadencia</span><strong data-live="cadence"></strong></div>
       </div>
-      <div class="metrics">
-        ${metric("Fase", phaseLabel)}
-        ${metric("Tiempo total", elapsed)}
-        ${metric("Tiempo fase", phaseElapsed)}
-        ${metric("Objetivo", target)}
-        ${metric("Potencia", `${currentPower} W`)}
-        ${metric("Cadencia", `${currentCadence} rpm`)}
-        ${metric("Modo rodillo", ergStatus)}
-        ${metric("FTP estimado", liveEstimate ? `${liveEstimate} W` : "-")}
+      <div class="running-progress">
+        <strong data-live="next"></strong>
+        <div class="progress-track"><div class="progress-fill" data-live-progress></div></div>
       </div>
-      ${t.result ? renderFtpResult(t.result) : ""}
-      <div class="bottom-actions ftp-actions">
-        ${running ? `
-          ${mode === "ramp" && t.phase === "test" ? `<button class="primary" data-action="finish-ftp-test">No puedo mas</button>` : ""}
+      <div class="test-footer">
+        <p>Total <span data-live="elapsed"></span> · FTP estimado <span data-live="estimate"></span></p>
+        <div class="actions">
           <button class="danger" data-action="cancel-ftp-test">Cancelar test</button>
-        ` : `
-          <button class="primary large-action" data-action="start-ftp-test" data-test-mode="${mode}" ${state.trainer.connected ? "" : "disabled"}>Iniciar ${formatFtpMethod(mode)}</button>
-        `}
+          ${t.mode === "ramp" && t.phase === "test" ? `<button class="primary" data-action="finish-ftp-test">No puedo más</button>` : ""}
+        </div>
       </div>
     </div>
   `;
 }
 
-function renderRampProtocol() {
-  const start = rampStartPower();
-  const step = rampStepPower();
-  return `
-    <div>
-      <strong>Ramp test</strong>
-      <p>5 min de calentamiento, despues ${start} W y +${step} W cada minuto hasta que no puedas mantener el esfuerzo. FTP = 75% de la mejor potencia media de 60 s.</p>
-    </div>
-  `;
+// Trainer data arrives several times a second. Replacing the page each time
+// would swallow clicks and wipe the fields being edited, so only change text.
+function updateProfileLive() {
+  const t = state.profileTest;
+  const { power_w, cadence_rpm } = state.trainer.metrics;
+  const ramp = t.mode === "ramp" && t.phase === "test";
+  const length = ramp ? 60 : t.phase === "test" ? 1200 : t.mode === "ramp" ? 300 : 600;
+  const done = t.phaseElapsed % length;
+  const left = formatSeconds(length - done);
+  const estimate = estimateFtp(t.mode, t.samples).ftp;
+  const values = {
+    power: `${Math.round(hasFreshPower() ? Math.max(0, power_w) : 0)} W`,
+    cadence: `${Math.round(cadence_rpm)} rpm`,
+    target: t.targetPowerW ? `${t.targetPowerW} W` : "Libre",
+    message: t.waiting ? "Esperando datos del rodillo. El tiempo está en pausa." : t.message,
+    next: ramp ? `${t.targetPowerW + rampStepPower()} W en ${left}` : t.phase === "test" ? `Quedan ${left}` : `El test empieza en ${left}`,
+    elapsed: formatSeconds(t.elapsed),
+    estimate: estimate ? `${estimate} W` : "—"
+  };
+  app.querySelectorAll("[data-live]").forEach((node) => {
+    const text = values[node.dataset.live];
+    if (node.textContent !== text) node.textContent = text;
+  });
+  app.querySelector("[data-live-progress]")?.style.setProperty("--progress", `${done / length * 100}%`);
 }
 
-function renderTwentyProtocol() {
-  const guidePower = currentFtp() ? `${Math.round(currentFtp() * 0.95)}-${Math.round(currentFtp() * 1.05)} W` : "tu maximo sostenible";
+function renderFtpResult(t) {
+  const { result, previousFtp, saved } = t;
+  const change = result.ftp_w - previousFtp;
+  const source = result.method === "ramp" ? "en tu mejor minuto" : "de media en 20 min";
   return `
-    <div>
-      <strong>20 minutos</strong>
-      <p>10 min de calentamiento controlado, despues 20 min a ${guidePower}. Durante el esfuerzo el rodillo queda libre para no limitar tu potencia. FTP = 95% de la media de esos 20 min.</p>
-    </div>
-  `;
-}
-
-function renderFtpResult(result) {
-  return `
-    <div class="test-result">
-      <strong>${result.ftp_w} W FTP</strong>
-      <span>${formatFtpMethod(result.method)} · ${result.source_power_w} W de referencia · ${formatSeconds(result.duration_seconds)}</span>
+    <div class="integration-result ftp-result ${saved ? "success" : "error"}">
+      <div>
+        <strong>${result.ftp_w} W de FTP${previousFtp && change ? ` · ${formatChange(change)}` : ""}</strong>
+        <p>${formatFtpMethod(result.method)} · ${result.source_power_w} W ${source}. ${saved ? "Tus zonas ya usan este valor." : "No se ha podido guardar."}</p>
+      </div>
+      ${saved
+        ? `<button data-remove-ftp="${escapeAttr(result.completed_at)}">Descartar</button>`
+        : `<button class="primary" data-action="retry-ftp-save">Reintentar</button>`}
     </div>
   `;
 }
 
 function renderPowerZones(ftp) {
-  const rows = FTP_ZONE_DEFINITIONS.map(([code, label, low, high]) => {
-    const lowW = ftp && low ? Math.ceil(ftp * low) : 0;
-    const highW = ftp && high ? Math.floor(ftp * high) : null;
-    const range = !ftp ? "-" : highW === null ? `${lowW}+ W` : low === 0 ? `< ${highW} W` : `${lowW}-${highW} W`;
-    const percent = high === null ? `${Math.round(low * 100)}%+` : low === 0 ? `< ${Math.round(high * 100)}%` : `${Math.round(low * 100)}-${Math.round(high * 100)}%`;
+  const scale = 1.5;
+  const rows = powerZones(ftp).map((zone) => {
+    const last = zone.to === Infinity;
+    const percent = value => Math.round(value * 100);
+    const range = last ? `Más de ${percent(zone.from)} %` : `${zone.from ? `${percent(zone.from) + 1}–` : "Hasta "}${percent(zone.to)} %`;
+    const watts = last ? `${zone.low} W o más` : zone.low ? `${zone.low}–${zone.high} W` : `Hasta ${zone.high} W`;
     return `
-      <div class="zone-row">
-        <strong>${code}</strong>
-        <span>${label}</span>
-        <span>${percent}</span>
-        <b>${range}</b>
-      </div>
-    `;
+      <li>
+        <strong>${zone.code}</strong>
+        <span>${zone.label}<small>${range}</small></span>
+        <i aria-hidden="true" style="--from:${zone.from / scale};--to:${Math.min(1, zone.to / scale)}"></i>
+        <b>${watts}</b>
+      </li>`;
   }).join("");
   return `
     <div class="panel zones-panel">
-      <div>
-        <span class="eyebrow">Zonas de potencia</span>
-        <h3>Entrenamiento por FTP</h3>
-      </div>
-      <div class="zone-table">${rows}</div>
-    </div>
-  `;
-}
-
-function renderManualFtpPanel() {
-  return `
-    <div class="panel manual-ftp-panel">
-      <span class="eyebrow">Ajuste manual</span>
-      <label>FTP conocido<input type="number" min="0" step="1" name="manual_ftp_w" value="${currentFtp() || ""}" placeholder="Ej. 220" /></label>
-      <button data-action="save-manual-ftp">Guardar FTP manual</button>
-    </div>
-  `;
-}
-
-function renderProfileTrainerPanel() {
-  const range = state.trainer.features?.powerRange;
-  const rangeLabel = range ? `${range.minPowerW}-${range.maxPowerW} W` : "No anunciado";
-  return `
-    <div class="panel trainer-panel">
-      <span class="eyebrow">Rodillo</span>
-      <strong>${escapeHtml(state.trainer.status)}</strong>
-      <p>${state.trainer.connected ? "FTMS conectado. La app usará ERG solo si el rodillo lo anuncia." : "Conecta un rodillo Bluetooth FTMS con Chrome o Edge antes de iniciar un test."}</p>
-      <div class="metrics compact">
-        ${metric("Rango ERG", rangeLabel)}
-        ${metric("Potencia", `${Math.round(state.trainer.metrics.power_w || 0)} W`)}
-      </div>
+      <div class="panel-heading"><h3>Zonas de potencia</h3></div>
+      <ul class="zone-list">${rows}</ul>
     </div>
   `;
 }
 
 function renderFtpHistory() {
-  const history = [...(state.settings?.ftp_test_history || [])].slice(0, FTP_TEST_HISTORY_LIMIT);
-  const rows = history.map((item) => `
-    <div class="history-row">
-      <strong>${Number(item.ftp_w || 0)} W</strong>
-      <span>${formatFtpMethod(String(item.method || ""))}</span>
-      <span>${item.completed_at ? new Date(String(item.completed_at)).toLocaleDateString("es-ES") : "-"}</span>
-    </div>
-  `).join("");
+  const history = state.settings.ftp_test_history;
+  const rows = history.map((item, i) => {
+    const older = history[i + 1];
+    const change = older ? item.ftp_w - older.ftp_w : 0;
+    const date = item.completed_at ? new Date(item.completed_at).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "";
+    return `
+      <li>
+        <strong>${Number(item.ftp_w)} W</strong>
+        <span>${change ? formatChange(change) : ""}</span>
+        <small>${escapeHtml([formatFtpMethod(String(item.method || "")), date].filter(Boolean).join(" · "))}</small>
+        <button data-remove-ftp="${escapeAttr(item.completed_at)}" aria-label="Eliminar ${Number(item.ftp_w)} W${date ? ` del ${date}` : ""}" title="Eliminar">×</button>
+      </li>`;
+  }).join("");
   return `
     <div class="panel history-panel">
-      <span class="eyebrow">Historial</span>
-      ${rows || `<p>No hay tests guardados.</p>`}
+      <div class="panel-heading"><h3>Evolución</h3></div>
+      ${rows ? `<ul class="ftp-history">${rows}</ul>` : `<p>Aquí verás cada cambio de tu FTP.</p>`}
     </div>
   `;
+}
+
+function formatChange(watts) {
+  return `${watts > 0 ? "+" : "−"}${Math.abs(watts)} W`;
+}
+
+function formatAge(date) {
+  const days = Math.max(0, Math.floor((Date.now() - new Date(date)) / 86400000));
+  if (days < 1) return "hoy";
+  if (days < 14) return `hace ${days} ${days === 1 ? "día" : "días"}`;
+  if (days < 90) return `hace ${Math.floor(days / 7)} semanas`;
+  return `hace ${Math.floor(days / 30)} meses`;
 }
 
 function renderTrainerSettingsPanel() {
@@ -1268,15 +1323,19 @@ function bindEvents() {
   document.querySelectorAll("[data-action='select-ftp-test']").forEach((el) => el.addEventListener("click", () => {
     if (state.profileTest.running) return;
     state.profileTest.mode = el.dataset.testMode;
-    state.profileTest.result = null;
     render();
   }));
-  document.querySelector("[data-action='start-ftp-test']")?.addEventListener("click", (event) => {
-    startFtpTest(event.currentTarget.dataset.testMode);
-  });
+  document.querySelector("[data-action='start-ftp-test']")?.addEventListener("click", startFtpTest);
   document.querySelector("[data-action='finish-ftp-test']")?.addEventListener("click", () => finishFtpTest("manual"));
   document.querySelector("[data-action='cancel-ftp-test']")?.addEventListener("click", cancelFtpTest);
-  document.querySelector("[data-action='save-manual-ftp']")?.addEventListener("click", saveManualFtp);
+  document.querySelector("[data-action='retry-ftp-save']")?.addEventListener("click", saveTestResult);
+  document.querySelector("[data-action='use-ftp-suggestion']")?.addEventListener("click", applyFtpSuggestion);
+  document.querySelector("[data-action='dismiss-ftp-suggestion']")?.addEventListener("click", () => {
+    markFtpSuggestionSeen();
+    render();
+  });
+  document.querySelectorAll("[data-remove-ftp]").forEach((el) => el.addEventListener("click", () => removeFtpEntry(el.dataset.removeFtp)));
+  document.querySelector(".profile-form")?.addEventListener("submit", saveProfile);
   document.querySelector("[data-action='save-settings']")?.addEventListener("click", saveSettings);
   document.querySelector("[data-action='connect-strava']")?.addEventListener("click", connectStrava);
   document.querySelector("[data-action='disconnect-strava']")?.addEventListener("click", disconnectStrava);
@@ -1511,7 +1570,10 @@ function renderClimb(route, t, cadence, power) {
     <div class="ride-view">
       <div data-climb-stage></div>
       <div class="ride-title"><small>DESDE ${climb.from.toUpperCase()}</small><strong>${climb.name}</strong></div>
-      <div class="ride-grade"><strong data-grade></strong><small>PENDIENTE</small></div>
+      <div class="ride-badges">
+        <div class="ride-badge"><strong data-grade></strong><small>PENDIENTE</small></div>
+        ${t.zone ? `<div class="ride-badge"><strong>${t.zone.code}</strong><small>${t.zone.label.toUpperCase()}</small></div>` : ""}
+      </div>
       <div class="ride-hud">${t.speed.toFixed(1)} km/h · ${cadence} rpm · ${power} W · <span data-alt></span></div>
     </div>
     <div class="ride-controls">
@@ -1655,7 +1717,7 @@ function stopRideTimer() {
   const t = state.training;
   if (!t) return;
   clearInterval(t.timer);
-  Object.assign(t, { running: false, timer: null, ramp: null, speed: 0 });
+  Object.assign(t, { running: false, timer: null, ramp: null, speed: 0, zone: null });
 }
 
 function endOutage() {
@@ -1795,8 +1857,11 @@ setInterval(() => {
   const panel = document.querySelector("[data-connection-stats]");
   if (panel) panel.textContent = diagnosticText();
   const t = state.training;
-  if (!state.trainer.connected || !t?.running || document.hidden) return;
   const last = state.trainer.lastDataAt;
+  if (state.trainer.connected && state.profileTest.running && state.trainer.metrics.speed_kph > 0.2 && Date.now() - last >= 8000) {
+    recoverTrainer("Sin datos durante 8 s");
+  }
+  if (!state.trainer.connected || !t?.running || document.hidden) return;
   // Silence after movement, not a series of valid samples at zero speed.
   if (Date.now() - Math.max(last || 0, t.monitorSince) >= 8000 && (!last || t.speed > 0.2 || state.trainer.metrics.speed_kph > 0.2)) {
     recoverTrainer("Sin datos durante 8 s");
@@ -1819,7 +1884,8 @@ function handleTrainerData(metrics) {
       if (i < values.length) node.textContent = values[i];
     });
   }
-  if ((state.calibration.open || state.view === "profile") && !state.message) render();
+  if (state.view === "profile") updateProfileLive();
+  if (state.calibration.open && !state.message) render();
 }
 
 function handleTrainerMachineStatus(status) {
@@ -1944,6 +2010,7 @@ function tickTraining() {
   const route = state.selectedRoute;
   const t = state.training;
   if (!hasLiveTrainerData()) {
+    t.zone = null;
     render();
     return;
   }
@@ -1955,6 +2022,7 @@ function tickTraining() {
   const altitude = interpolateAltitude(segment, t.km, route.start_altitude_m);
   if (t.ramp != null) {
     if (!pedaling) {
+      t.zone = null;
       render();
       return;
     }
@@ -1980,6 +2048,8 @@ function tickTraining() {
   };
   if (t.ramp === 1) t.ramp = null;
   t.samples.push(sample);
+  // Once per sample, not per render: the margin depends on the previous zone.
+  t.zone = watts == null ? null : zoneFor(currentFtp(), recentPower(t.samples), t.zone);
   t.elapsed += 1;
   if (!paused) {
     t.activeSeconds += 1;
@@ -2109,7 +2179,8 @@ async function neutralizeTrainer() {
   }
 }
 
-async function startFtpTest(mode = "ramp") {
+async function startFtpTest() {
+  const { mode, running } = state.profileTest;
   if (!state.trainer.connected || !trainerClient?.connected) {
     showMessage("Conecta el rodillo antes de iniciar el test.");
     render();
@@ -2120,62 +2191,68 @@ async function startFtpTest(mode = "ramp") {
     render();
     return;
   }
-  if (state.profileTest.running) return;
+  if (running) return;
 
-  const startedAt = new Date().toISOString();
   state.profileTest = {
     ...emptyProfileTestState(),
     mode,
     running: true,
     phase: "warmup",
-    startedAt,
     message: mode === "ramp"
-      ? "Calentamiento ERG. Despues el objetivo subira cada minuto hasta que pulses No puedo mas o la app detecte fatiga."
-      : "Calentamiento ERG. El esfuerzo de 20 minutos sera libre para medir tu potencia sostenible.",
-    targetPowerW: warmupTargetPower(),
-    ergAttempted: true
+      ? "Pedalea suave. Después el objetivo subirá cada minuto."
+      : "Pedalea suave. En el test el rodillo quedará libre y la potencia la pondrás tú."
   };
-  render();
+  // Without simulation there is no way back from ERG for the free 20 minutes.
+  if (mode === "ramp" || state.trainer.features?.simulationParameters !== false) {
+    state.profileTest.targetPowerW = warmupTargetPower();
+  }
 
   const started = await withLoading("Preparando test FTP...", async () => {
     const test = state.profileTest;
     await trainerClient.start();
     await sendTargetPowerToTrainer(test.targetPowerW, true);
     if (state.profileTest !== test || !test.running) return false;
-    state.profileTest.timer = setInterval(() => {
-      tickFtpTest().catch((error) => showMessage(error.message));
+    test.timer = setInterval(() => {
+      tickFtpTest().catch((error) => {
+        showMessage(error.message);
+        render();
+      });
     }, 1000);
     return true;
   });
   if (!started) {
-    state.profileTest = {
-      ...emptyProfileTestState(),
-      mode,
-      message: "No se ha podido iniciar el test."
-    };
+    state.profileTest = { ...emptyProfileTestState(), mode, message: "No se ha podido iniciar el test." };
     render();
   }
+  window.scrollTo(0, 0);
 }
 
 async function tickFtpTest() {
   const t = state.profileTest;
   if (!t.running) return;
-  t.elapsed += 1;
-  t.phaseElapsed += 1;
+  // A trainer that goes quiet while moving is a lost signal, not a stop. The
+  // connection monitor ends the test if it lasts.
+  t.waiting = !hasLiveTrainerData() && (t.phase === "warmup" || state.trainer.metrics.speed_kph > 0.2);
+  if (!t.waiting) {
+    const phase = t.phase;
+    t.elapsed += 1;
+    t.phaseElapsed += 1;
 
-  if (t.mode === "ramp") {
-    await tickRampTest(t);
-  } else {
-    await tickTwentyMinuteTest(t);
-  }
-  if (!t.running) return;
+    if (t.mode === "ramp") {
+      await tickRampTest(t);
+    } else {
+      await tickTwentyMinuteTest(t);
+    }
+    if (!t.running) return;
 
-  t.samples.push(profileTestSample(t));
-  if (shouldAutoFinishRamp(t)) {
-    await finishFtpTest("auto");
-    return;
+    t.samples.push(profileTestSample(t));
+    if (t.mode === "ramp" && t.phase === "test" && t.phaseElapsed >= 75 && rampExhausted(t.samples, t.targetPowerW)) {
+      await finishFtpTest("auto");
+      return;
+    }
+    if (state.view === "profile" && t.phase !== phase) render();
   }
-  if (state.view === "profile") render();
+  if (state.view === "profile") updateProfileLive();
 }
 
 async function tickRampTest(t) {
@@ -2183,7 +2260,7 @@ async function tickRampTest(t) {
     t.phase = "test";
     t.phaseElapsed = 0;
     t.targetPowerW = rampStartPower();
-    t.message = "Ramp test en marcha. Mantente sentado y sigue el objetivo hasta que no puedas sostenerlo.";
+    t.message = "Mantente sentado y sigue el objetivo hasta que no puedas sostenerlo.";
     await sendTargetPowerToTrainer(t.targetPowerW, true);
     return;
   }
@@ -2200,8 +2277,8 @@ async function tickTwentyMinuteTest(t) {
     t.phase = "test";
     t.phaseElapsed = 0;
     t.targetPowerW = 0;
-    t.message = "Esfuerzo de 20 minutos: regula con desarrollo y cadencia para sacar tu mejor media sostenible.";
-    await trainerClient?.setGrade(0, { force: true });
+    t.message = "Regula con el desarrollo y la cadencia para sacar tu mejor media.";
+    if (state.trainer.features?.simulationParameters !== false) await trainerClient?.setGrade(0, { force: true });
     return;
   }
   if (t.phase === "test" && t.phaseElapsed >= 1200) {
@@ -2210,24 +2287,15 @@ async function tickTwentyMinuteTest(t) {
 }
 
 function profileTestSample(t) {
+  const { power_w, cadence_rpm, heart_rate_bpm } = state.trainer.metrics;
   return {
     elapsed_seconds: t.elapsed,
     phase: t.phase,
-    power_w: Math.max(0, Math.round(state.trainer.metrics.power_w || 0)),
-    cadence_rpm: Math.max(0, Math.round(state.trainer.metrics.cadence_rpm || 0)),
-    heart_rate_bpm: state.trainer.metrics.heart_rate_bpm ?? null,
+    power_w: hasFreshPower() ? Math.max(0, Math.round(power_w)) : 0,
+    cadence_rpm: Math.max(0, Math.round(cadence_rpm || 0)),
+    heart_rate_bpm: heart_rate_bpm ?? null,
     target_power_w: t.targetPowerW || null
   };
-}
-
-function shouldAutoFinishRamp(t) {
-  if (t.mode !== "ramp" || t.phase !== "test" || t.phaseElapsed < 75) return false;
-  const recent = t.samples.slice(-8);
-  if (recent.length < 8) return false;
-  const target = Math.max(1, t.targetPowerW || 0);
-  const lowPower = recent.every((sample) => sample.power_w < target * 0.85);
-  const lowCadence = recent.every((sample) => sample.cadence_rpm > 0 && sample.cadence_rpm < 50);
-  return lowPower || lowCadence;
 }
 
 async function finishFtpTest(reason) {
@@ -2236,91 +2304,97 @@ async function finishFtpTest(reason) {
   clearInterval(t.timer);
   t.running = false;
   t.timer = null;
-
-  const result = calculateFtpTestResult(t, reason);
   await neutralizeTrainer();
-  if (!result) {
-    t.message = "Test detenido sin suficientes datos para calcular FTP.";
+
+  const { ftp, source, seconds } = estimateFtp(t.mode, t.samples);
+  t.message = "";
+  if (!ftp || (t.mode === "twenty" && seconds < 1140)) {
+    t.message = "El test ha terminado sin datos suficientes para calcular tu FTP.";
     render();
     return;
   }
-  t.phase = "done";
-  t.result = result;
-  t.message = "Resultado guardado en tu perfil.";
-  await saveFtpResult(result);
-  render();
-}
-
-async function cancelFtpTest() {
-  if (state.profileTest.timer) clearInterval(state.profileTest.timer);
-  await neutralizeTrainer();
-  state.profileTest = {
-    ...emptyProfileTestState(),
-    mode: state.profileTest.mode || "ramp",
-    message: "Test cancelado."
-  };
-  render();
-}
-
-function calculateFtpTestResult(test, reason) {
-  const testSamples = test.samples.filter((sample) => sample.phase === "test" && sample.power_w > 0);
-  if (test.mode === "ramp") {
-    const bestMinutePower = bestRollingAverage(testSamples, 60);
-    if (!bestMinutePower) return null;
-    return {
-      method: "ramp",
-      ftp_w: Math.round(bestMinutePower * 0.75),
-      source_power_w: Math.round(bestMinutePower),
-      duration_seconds: test.elapsed,
-      completed_at: new Date().toISOString(),
-      reason,
-      sample_count: test.samples.length
-    };
-  }
-  if (testSamples.length < 1140) return null;
-  const avgPower = average(testSamples.slice(0, 1200).map((sample) => sample.power_w));
-  return {
-    method: "twenty",
-    ftp_w: Math.round(avgPower * 0.95),
-    source_power_w: Math.round(avgPower),
-    duration_seconds: test.elapsed,
+  t.previousFtp = currentFtp();
+  t.result = {
+    method: t.mode,
+    ftp_w: ftp,
+    source_power_w: source,
+    duration_seconds: t.elapsed,
     completed_at: new Date().toISOString(),
     reason,
-    sample_count: test.samples.length
+    sample_count: t.samples.length
   };
+  await saveTestResult();
 }
 
-async function saveFtpResult(result) {
-  const history = [result, ...(state.settings.ftp_test_history || [])].slice(0, FTP_TEST_HISTORY_LIMIT);
-  await saveSettingsPayload({
-    ftp_w: result.ftp_w,
-    ftp_updated_at: result.completed_at,
-    ftp_method: result.method,
-    ftp_test_history: history
+async function saveTestResult() {
+  const t = state.profileTest;
+  await withLoading("Guardando resultado...", async () => {
+    await saveFtpResult(t.result);
+    t.saved = true;
   });
 }
 
-async function saveManualFtp() {
-  const input = document.querySelector("[name='manual_ftp_w']");
-  const ftp = Math.round(Number(input?.value || 0));
-  if (ftp <= 0) {
-    showMessage("Introduce un FTP mayor que cero.");
-    render();
-    return;
-  }
-  const result = {
-    method: "manual",
-    ftp_w: ftp,
-    source_power_w: ftp,
-    duration_seconds: 0,
-    completed_at: new Date().toISOString(),
-    reason: "manual",
-    sample_count: 0
-  };
-  await withLoading("Guardando FTP...", async () => {
-    await saveFtpResult(result);
-    state.profileTest.result = result;
-    showMessage("FTP guardado en el perfil.");
+async function cancelFtpTest() {
+  const t = state.profileTest;
+  if (t.phase === "test" && !confirm("Perderás los datos de este test. ¿Quieres cancelarlo?")) return;
+  if (!t.running) return;
+  clearInterval(t.timer);
+  t.running = false;
+  await neutralizeTrainer();
+  state.profileTest = { ...emptyProfileTestState(), mode: t.mode, message: "Test cancelado." };
+  render();
+}
+
+async function saveFtpHistory(history, overrides = {}) {
+  const [latest] = history;
+  await saveSettingsPayload({
+    ftp_w: latest?.ftp_w ?? 0,
+    ftp_updated_at: latest?.completed_at ?? "",
+    ftp_method: latest?.method ?? "",
+    ftp_test_history: history.slice(0, FTP_TEST_HISTORY_LIMIT),
+    ...overrides
+  });
+  state.ftpSuggestion = null;
+}
+
+async function saveFtpResult(result, overrides) {
+  await saveFtpHistory([result, ...state.settings.ftp_test_history], overrides);
+}
+
+async function removeFtpEntry(completedAt) {
+  const history = state.settings.ftp_test_history;
+  const index = history.findIndex((item) => String(item.completed_at ?? "") === completedAt);
+  if (index < 0) return;
+  const next = history[1]?.ftp_w;
+  const effect = index ? "" : next ? ` Tu FTP volverá a ser ${next} W.` : " Te quedarás sin FTP guardado.";
+  if (!confirm(`¿Eliminar ${history[index].ftp_w} W?${effect}`)) return;
+  await withLoading("Eliminando...", async () => {
+    await saveFtpHistory(history.filter((_, i) => i !== index));
+    if (state.profileTest.result?.completed_at === completedAt) state.profileTest.result = null;
+  });
+}
+
+async function saveProfile(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+  const ftp = Number(form.elements.profile_ftp.value);
+  const weight = { rider_weight_kg: Number(form.elements.profile_weight.value) };
+  await withLoading("Guardando perfil...", async () => {
+    if (ftp === currentFtp()) await saveSettingsPayload(weight);
+    else {
+      await saveFtpResult({
+        method: "manual",
+        ftp_w: ftp,
+        source_power_w: ftp,
+        duration_seconds: 0,
+        completed_at: new Date().toISOString(),
+        reason: "manual",
+        sample_count: 0
+      }, weight);
+      state.profileTest.result = null;
+    }
+    showMessage("Perfil guardado.");
   });
 }
 
@@ -2329,10 +2403,8 @@ async function sendTargetPowerToTrainer(powerWatts, force = false) {
   targetPowerCommandPending = true;
   try {
     await trainerClient.setTargetPower(powerWatts, { force });
-    state.profileTest.ergEnabled = true;
   } catch (error) {
-    state.profileTest.ergEnabled = false;
-    state.profileTest.message = `ERG no aceptado por el rodillo; sigue el objetivo manualmente. ${error.message}`;
+    state.profileTest.message = `El rodillo no ha aceptado el modo ERG. Sigue el objetivo con tus cambios. ${error.message}`;
     try {
       await trainerClient.setGrade(0, { force: true });
     } catch {
@@ -2695,10 +2767,7 @@ function emptyProfileTestState() {
     phase: "ready",
     elapsed: 0,
     phaseElapsed: 0,
-    startedAt: null,
     targetPowerW: 0,
-    ergAttempted: false,
-    ergEnabled: false,
     samples: [],
     result: null,
     message: ""
@@ -2736,35 +2805,12 @@ function roundToNearest(value, step) {
   return Math.round(value / step) * step;
 }
 
-function average(values) {
-  if (!values.length) return 0;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
-function bestRollingAverage(samples, windowSeconds) {
-  if (samples.length < windowSeconds) return 0;
-  let sum = 0;
-  let best = 0;
-  for (let i = 0; i < samples.length; i += 1) {
-    sum += samples[i].power_w;
-    if (i >= windowSeconds) sum -= samples[i - windowSeconds].power_w;
-    if (i >= windowSeconds - 1) best = Math.max(best, sum / windowSeconds);
-  }
-  return best;
-}
-
 function formatFtpMethod(method) {
   if (method === "ramp") return "Ramp test";
   if (method === "twenty") return "20 min";
   if (method === "manual") return "Manual";
+  if (method === "ride") return "Actividad";
   return method;
-}
-
-function formatTestPhase(phase) {
-  if (phase === "warmup") return "Calentamiento";
-  if (phase === "test") return "Test";
-  if (phase === "done") return "Completado";
-  return "Preparado";
 }
 
 function formatActivityGrade(activity) {

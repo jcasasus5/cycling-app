@@ -15,6 +15,7 @@ from app.models import (
     ActivitySample,
     AppSettings,
     AppSettingsUpdate,
+    RideEffort,
     Route,
     RouteCreate,
     RouteSegment,
@@ -477,6 +478,36 @@ def get_activity(activity_id: int) -> ActivityDetail | None:
             (activity_id,),
         ).fetchall()
     return ActivityDetail(activity=row_to_activity(activity_row), samples=[row_to_sample(row) for row in sample_rows])
+
+
+def best_ride_effort(since_ms: int) -> RideEffort | None:
+    # Keep in step with best_ride_effort in supabase/migrations.
+    with connect() as conn:
+        row = conn.execute(
+            """
+            WITH efforts AS (
+              SELECT s.activity_id, a.route_name, s.timestamp_ms,
+                sum(min(s.power_w, 2000)) OVER w20 / max(1200.0, count(*) OVER w20) AS w20, count(*) OVER w20 AS n20,
+                sum(min(s.power_w, 2000)) OVER w60 / max(3600.0, count(*) OVER w60) AS w60, count(*) OVER w60 AS n60
+              FROM activities a JOIN activity_samples s ON s.activity_id = a.id
+              WHERE s.timestamp_ms > ?
+              WINDOW w20 AS (PARTITION BY s.activity_id ORDER BY s.timestamp_ms RANGE BETWEEN 1199999 PRECEDING AND CURRENT ROW),
+                     w60 AS (PARTITION BY s.activity_id ORDER BY s.timestamp_ms RANGE BETWEEN 3599999 PRECEDING AND CURRENT ROW)
+            ), best AS (
+              SELECT *, CASE WHEN n60 >= 3420 AND (n20 < 1140 OR w60 > w20 * 0.95) THEN 60 ELSE 20 END AS minutes
+              FROM efforts
+              WHERE n20 >= 1140 OR n60 >= 3420
+            )
+            SELECT activity_id, route_name, timestamp_ms AS ended_ms, minutes,
+              CAST(round(CASE minutes WHEN 60 THEN w60 ELSE w20 END) AS INTEGER) AS power_w,
+              CAST(round(CASE minutes WHEN 60 THEN w60 ELSE w20 * 0.95 END) AS INTEGER) AS ftp_w
+            FROM best
+            ORDER BY CASE minutes WHEN 60 THEN w60 ELSE w20 * 0.95 END DESC, timestamp_ms DESC, activity_id DESC
+            LIMIT 1
+            """,
+            (since_ms,),
+        ).fetchone()
+    return RideEffort(**dict(row)) if row else None
 
 
 def delete_activity(activity_id: int) -> None:

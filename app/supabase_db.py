@@ -15,6 +15,7 @@ from app.models import (
     ActivitySample,
     AppSettings,
     AppSettingsUpdate,
+    RideEffort,
     Route,
     RouteCreate,
     RouteSegment,
@@ -208,6 +209,11 @@ def get_activity(auth: AuthContext, activity_id: int) -> ActivityDetail | None:
             break
         sample_rows.extend(page)
     return ActivityDetail(activity=activity, samples=[ActivitySample(**sample) for sample in sample_rows])
+
+
+def best_ride_effort(auth: AuthContext, since_ms: int) -> RideEffort | None:
+    rows = _request(auth, "POST", "rpc/best_ride_effort", json={"since_ms": since_ms})
+    return RideEffort(**{**rows[0], "route_name": rows[0]["route_name"] or "Ruta eliminada"}) if rows else None
 
 
 def create_activity(auth: AuthContext, draft: ActivityCreate) -> Activity:

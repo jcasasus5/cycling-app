@@ -18,6 +18,7 @@ from app.models import (
     AppSettings,
     AppSettingsUpdate,
     ImportResult,
+    RideEffort,
     Route,
     RouteCreate,
     RouteWithSegments,
@@ -104,6 +105,12 @@ def delete_route(route_id: int, auth: AuthContext = Depends(require_user)) -> No
 @app.get("/api/activities", response_model=list[Activity])
 def list_activities(auth: AuthContext = Depends(require_user)) -> list[Activity]:
     return supabase_db.list_activities(auth) if auth_enabled() else db.list_activities()
+
+
+@app.get("/api/ride-effort", response_model=RideEffort | None)
+def get_best_ride_effort(since: int = 0, auth: AuthContext = Depends(require_user)) -> RideEffort | None:
+    since_ms = max(since, int((time.time() - 90 * 86400) * 1000))
+    return supabase_db.best_ride_effort(auth, since_ms) if auth_enabled() else db.best_ride_effort(since_ms)
 
 
 @app.post("/api/activities", response_model=Activity)

@@ -106,6 +106,15 @@ class ActivityDetail(BaseModel):
     samples: list[ActivitySample]
 
 
+class RideEffort(BaseModel):
+    activity_id: int
+    route_name: str
+    ended_ms: int
+    minutes: int
+    power_w: int
+    ftp_w: int
+
+
 class StravaConnection(BaseModel):
     configured: bool
     connected: bool

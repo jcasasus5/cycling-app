@@ -5,11 +5,12 @@ import subprocess
 import pytest
 
 
-def test_public_routes_rls_in_disposable_postgres():
+@pytest.mark.parametrize("script", ["public_routes.sql", "best_ride_effort.sql"])
+def test_permissions_in_disposable_postgres(script):
     container = os.getenv("CYCLING_TEST_POSTGRES_CONTAINER")
     if not container:
         pytest.skip("Set CYCLING_TEST_POSTGRES_CONTAINER to a disposable migrated PostgreSQL container")
-    sql = Path(__file__).with_name("sql").joinpath("public_routes.sql").read_text()
+    sql = Path(__file__).with_name("sql").joinpath(script).read_text()
     result = subprocess.run(
         ["docker", "exec", "-i", container, "psql", "-X", "-U", "postgres", "-v", "ON_ERROR_STOP=1"],
         input=sql, text=True, capture_output=True, timeout=60,
