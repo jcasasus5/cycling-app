@@ -124,7 +124,14 @@ class StravaOAuthCallback(BaseModel):
     state: str = Field(min_length=1)
 
 
-class AppSettings(BaseModel):
+class RideSettings(BaseModel):
+    bike_weight_kg: float = Field(default=9, ge=1, le=80)
+    trainer_difficulty: int = Field(default=100, ge=0, le=100)
+    trainer_max_grade: float = Field(default=0, ge=0, le=50)
+    trainer_descent_limit: float = Field(default=10, ge=0, le=50)
+
+
+class AppSettings(RideSettings):
     can_manage_import_key: bool = False
     openai_api_key: str = ""
     openai_api_key_configured: bool = False
@@ -136,7 +143,7 @@ class AppSettings(BaseModel):
     ftp_test_history: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class AppSettingsUpdate(BaseModel):
+class AppSettingsUpdate(RideSettings):
     openai_api_key: str = ""
     clear_openai_api_key: bool = False
     enable_negative_grades: bool = True

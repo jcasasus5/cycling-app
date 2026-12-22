@@ -282,6 +282,7 @@ def _can_manage_import_key(auth: AuthContext) -> bool:
 def get_settings(auth: AuthContext) -> AppSettings:
     admin = _can_manage_import_key(auth)
     columns = "enable_negative_grades,rider_weight_kg,ftp_w,ftp_updated_at,ftp_method,ftp_test_history"
+    columns += ",bike_weight_kg,trainer_difficulty,trainer_max_grade,trainer_descent_limit"
     if admin:
         columns += ",openai_api_key_encrypted"
     rows = _request(auth, "GET", "user_settings", params={"select": columns})
@@ -293,6 +294,10 @@ def get_settings(auth: AuthContext) -> AppSettings:
         openai_api_key_configured=admin and bool(row.get("openai_api_key_encrypted")),
         enable_negative_grades=row["enable_negative_grades"],
         rider_weight_kg=row["rider_weight_kg"],
+        bike_weight_kg=row.get("bike_weight_kg", 9),
+        trainer_difficulty=row.get("trainer_difficulty", 100),
+        trainer_max_grade=row.get("trainer_max_grade", 0),
+        trainer_descent_limit=row.get("trainer_descent_limit", 10),
         ftp_w=row.get("ftp_w") or 0,
         ftp_updated_at=row.get("ftp_updated_at") or "",
         ftp_method=row.get("ftp_method") or "",
@@ -313,6 +318,10 @@ def update_settings(auth: AuthContext, settings: AppSettingsUpdate) -> AppSettin
         "user_id": auth.user_id,
         "enable_negative_grades": settings.enable_negative_grades,
         "rider_weight_kg": settings.rider_weight_kg,
+        "bike_weight_kg": settings.bike_weight_kg,
+        "trainer_difficulty": settings.trainer_difficulty,
+        "trainer_max_grade": settings.trainer_max_grade,
+        "trainer_descent_limit": settings.trainer_descent_limit,
         "ftp_w": settings.ftp_w,
         "ftp_updated_at": settings.ftp_updated_at or None,
         "ftp_method": settings.ftp_method,

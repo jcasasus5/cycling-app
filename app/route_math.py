@@ -16,7 +16,10 @@ def get_segment_at_km(segments: list[RouteSegment], km: float) -> RouteSegment |
 
 
 def apply_trainer_grade_settings(grade_percent: float, settings: AppSettings) -> float:
-    return grade_percent if settings.enable_negative_grades else max(0, grade_percent)
+    target = grade_percent * settings.trainer_difficulty / 100
+    if target < 0:
+        return max(target, -settings.trainer_descent_limit) if settings.enable_negative_grades else 0
+    return min(target, settings.trainer_max_grade) if settings.trainer_max_grade else target
 
 
 def interpolate_altitude(segment: RouteSegment | None, km: float, fallback_altitude: float) -> float:

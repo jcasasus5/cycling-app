@@ -176,9 +176,9 @@ export class FtmsTrainer {
     const roundedGrade = Math.round(gradePercent * 10) / 10;
     if (!force && this.pendingGrade === roundedGrade) return;
     const version = ++this.gradeVersion;
-    if (!force && this.pendingGrade == null && this.lastGrade === roundedGrade) return;
+    if (!force && !this.gradeUncertain && this.pendingGrade == null && this.lastGrade === roundedGrade) return;
     this.pendingGrade = roundedGrade;
-    this.lastGrade = null;
+    this.gradeUncertain = true;
 
     const payload = new DataView(new ArrayBuffer(7));
     payload.setUint8(0, OPCODES.setIndoorBikeSimulation);
@@ -189,8 +189,9 @@ export class FtmsTrainer {
     try {
       const current = () => version === this.gradeVersion;
       await this.writeControlPoint(payload, OPCODES.setIndoorBikeSimulation, current);
-      if (current()) {
+      if (current() && this.connected) {
         this.lastGrade = roundedGrade;
+        this.gradeUncertain = false;
         this.lastTargetPower = null;
       }
     } finally {
@@ -287,7 +288,9 @@ export class FtmsTrainer {
       pending.resolve({ opcode: requestOpcode, result, message: RESULT_CODES[result], value });
       return;
     }
-    pending.reject(new Error(`FTMS rechazo la orden: ${RESULT_CODES[result] || `codigo ${result}`}.`));
+    const error = new Error(`FTMS rechazó la orden: ${RESULT_CODES[result] || `código ${result}`}.`);
+    error.ftmsResult = result;
+    pending.reject(error);
   }
 
   handleDisconnect() {

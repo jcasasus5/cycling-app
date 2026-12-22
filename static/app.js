@@ -1,3 +1,4 @@
+import { simulateSecond, trainerProfile, resistanceGrade, smoothGrade } from "./ride-physics.js";
 import { averageGrade, climbStops, alignClimbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=6";
 import { FtmsTrainer } from "./ftms-trainer.js";
 
@@ -461,7 +462,8 @@ function showMessage(message) {
   messageTimer = setTimeout(() => {
     state.message = "";
     messageTimer = null;
-    render();
+    if (state.view === "settings") app.querySelector(".toast")?.remove();
+    else render();
   }, MESSAGE_DURATION_MS);
 }
 
@@ -608,15 +610,15 @@ function renderTraining() {
   if (!route) return `<div class="empty-state">Selecciona una ruta.</div>`;
   if (!state.training) resetTraining();
   const t = state.training;
-  syncTrainingFromTrainer();
   const segment = trainingSegment(route, t.km);
   const realGrade = segment?.grade_percent ?? 0;
-  const trainerGrade = applyTrainerGradeSettings(realGrade) * (t.ramp ?? 1);
+  const trainerGrade = trainerClient?.lastGrade;
+  const gradeText = trainerGrade == null ? "—" : trainerGrade.toFixed(1) + "%";
   const altitude = interpolateAltitude(segment, t.km, route.start_altitude_m);
-  const paused = !hasLiveTrainerData() || t.speed <= 0.2;
+  const paused = !hasLiveTrainerData() || t.speed < 0.05;
   const progress = route.distance_km > 0 ? Math.min(100, (t.km / route.distance_km) * 100) : 0;
   const cadence = paused ? 0 : Math.round(state.trainer.metrics.cadence_rpm);
-  const power = paused ? 0 : Math.round(state.trainer.metrics.power_w);
+  const power = paused || !hasFreshPower() ? 0 : Math.round(state.trainer.metrics.power_w);
   const connectDisabled = state.trainer.connecting || state.trainer.connected;
   const saveDisabled = t.samples.length ? "" : "disabled";
   let rideStatus = t.activityId ? "Continuando actividad parcial" : "Preparada";
@@ -627,7 +629,7 @@ function renderTraining() {
   return `
     <section class="page-section training-page">
       <header class="page-header training-hero">
-        <div><span class="eyebrow">Entrenamiento</span><h2>${escapeHtml(route.name)}</h2><p>${rideStatus} · real ${realGrade.toFixed(1)}% · rodillo ${trainerGrade.toFixed(1)}%</p></div>
+        <div><span class="eyebrow">Entrenamiento</span><h2>${escapeHtml(route.name)}</h2><p>${rideStatus} · real ${realGrade.toFixed(1)}% · rodillo <span data-trainer-grade>${gradeText}</span></p></div>
         <div class="actions">
           ${!route.reconstruction && route.is_owner ? `<button data-action="edit-route" ${t.running || t.samples.length ? "disabled" : ""}>Editar</button>` : ""}
           <button data-action="close-route">Cerrar</button>
@@ -669,7 +671,7 @@ function renderTraining() {
             ${metric("Velocidad", `${t.speed.toFixed(1)} km/h`)}
             ${metric("Cadencia", `${cadence} rpm`)}
             ${metric("Potencia", `${power} W`)}
-            ${metric("Pendiente", `${trainerGrade.toFixed(1)}%`)}
+            ${metric("Pendiente del rodillo", `<span data-trainer-grade>${gradeText}</span>`)}
           </div>
         </aside>
       </div>
@@ -772,8 +774,13 @@ function renderSettings() {
       <div class="panel form-grid settings-panel">
         ${s.can_manage_import_key ? `<label class="wide">Clave de OpenAI para todos los usuarios<input type="password" name="openai_api_key" value="" autocomplete="off" placeholder="${s.openai_api_key_configured ? "Clave guardada" : "sk-..."}" /><small>${keyStatus}</small></label>
         <label class="check wide"><input type="checkbox" name="clear_openai_api_key" /> Eliminar la clave compartida de OpenAI</label>` : ""}
-        <label>Peso ciclista<input type="number" min="20" max="300" step="0.1" name="rider_weight_kg" value="${s.rider_weight_kg}" /><small>Se usa para calcular tu FTP relativo en W/kg.</small></label>
-        <label class="check settings-row-start"><input type="checkbox" name="enable_negative_grades" ${s.enable_negative_grades ? "checked" : ""} /> Pendientes negativas</label>
+        <div class="wide"><span class="eyebrow">Simulación de ruta</span><p>La velocidad virtual depende de los vatios, el peso y la pendiente real. La dificultad y los límites solo cambian la resistencia en los pedales.</p></div>
+        <label>Peso ciclista (kg)<input type="number" required min="20" max="300" step="0.1" name="rider_weight_kg" value="${s.rider_weight_kg}" /><small>También se utiliza en el cálculo de W/kg.</small></label>
+        <label>Peso de la bici (kg)<input type="number" required min="1" max="80" step="0.1" name="bike_weight_kg" value="${s.bike_weight_kg}" /><small>Incluye el equipo que llevas en la bici.</small></label>
+        <label>Dificultad · <output data-difficulty>${s.trainer_difficulty} %</output><input type="range" min="0" max="100" step="1" name="trainer_difficulty" value="${s.trainer_difficulty}" /><small>Al 50 %, una subida del 12 % se siente como un 6 %.</small></label>
+        <label>Máximo de subida (%)<input type="number" min="0" max="50" step="0.1" name="trainer_max_grade" placeholder="Automático" value="${s.trainer_max_grade || ""}" /><small>Déjalo vacío para usar el perfil detectado. Si no se reconoce, indica el máximo de tu modelo.</small></label>
+        <label>Máximo de bajada (%)<input type="number" required min="0" max="50" step="0.1" name="trainer_descent_limit" value="${s.trainer_descent_limit}" /><small>Usa 5 para limitar la orden al −5 %. La gravedad se mantiene.</small></label>
+        <label class="check settings-row-start"><input type="checkbox" name="enable_negative_grades" ${s.enable_negative_grades ? "checked" : ""} /> Enviar pendientes negativas al rodillo</label>
       </div>
       ${state.config.auth_enabled ? `
         <div class="panel form-grid password-panel">
@@ -1031,6 +1038,8 @@ function renderFtpHistory() {
 }
 
 function renderTrainerSettingsPanel() {
+  const profile = trainerProfile(state.trainer.deviceInfo, state.settings);
+  const limit = Math.min(profile.max, state.trainer.learnedMax ?? Infinity);
   const metrics = state.trainer.metrics;
   const calibrationDisabled = !state.trainer.connected || state.trainer.features?.spinDownControl === false;
   const features = state.trainer.features;
@@ -1040,6 +1049,7 @@ function renderTrainerSettingsPanel() {
         <span class="eyebrow">Rodillo</span>
         <h3>${escapeHtml(connectedTrainerName())}</h3>
         <p>${escapeHtml(state.trainer.status)}</p>
+        ${state.trainer.connected ? `<p>Subida · ${Number.isFinite(limit) ? limit + " % máximo" : "Límite desconocido"} · Descenso motorizado · ${profile.motor == null ? "Sin identificar" : profile.motor ? "Sí" : "No"}</p>` : ""}
         <p data-connection-stats>${escapeHtml(diagnosticText())}</p>
       </div>
       <div class="trainer-settings-actions">
@@ -1047,7 +1057,7 @@ function renderTrainerSettingsPanel() {
         <button data-action="disconnect-trainer" ${state.trainer.connected || recovery ? "" : "disabled"}>Desconectar</button>
         <button class="primary" data-action="start-calibration" ${calibrationDisabled ? "disabled" : ""}>Calibrar ahora</button>
       </div>
-      <div class="metrics">
+      <div class="metrics" data-live-metrics>
         ${metric("Velocidad", `${Number(metrics.speed_kph || 0).toFixed(1)} km/h`)}
         ${metric("Cadencia", `${Math.round(metrics.cadence_rpm || 0)} rpm`)}
         ${metric("Potencia", `${Math.round(metrics.power_w || 0)} W`)}
@@ -1141,6 +1151,9 @@ function renderRouteForm(draft) {
 }
 
 function bindEvents() {
+  document.querySelector("[name=trainer_difficulty]")?.addEventListener("input", event => {
+    document.querySelector("[data-difficulty]").textContent = event.target.value + " %";
+  });
   document.querySelectorAll("[data-action='logout']").forEach((button) => button.addEventListener("click", logout));
   document.querySelectorAll("[data-view-action]").forEach((el) => el.addEventListener("click", () => navigateToView(el.dataset.viewAction)));
   document.querySelectorAll("[data-open-route]").forEach((el) => el.addEventListener("click", async () => {
@@ -1559,14 +1572,14 @@ function resetTraining() {
       elapsed: activity.total_seconds,
       activeSeconds: activity.active_seconds,
       km: activity.distance_km,
-      speed: currentTrainerSpeed(),
+      speed: 0,
       samples: state.resumeActivity.samples.map(({ id, activity_id, ...sample }) => sample),
       activityId: activity.id,
       startedAt: activity.started_at
     };
     return;
   }
-  state.training = { running: false, timer: null, elapsed: 0, activeSeconds: 0, km: 0, speed: currentTrainerSpeed(), samples: [], activityId: null, startedAt: null };
+  state.training = { running: false, timer: null, elapsed: 0, activeSeconds: 0, km: 0, speed: 0, samples: [], activityId: null, startedAt: null };
 }
 
 function resumeActivity() {
@@ -1625,7 +1638,7 @@ function diagnosticText() {
 
 function clearTrainer() {
   Object.assign(state.trainer, {
-    connected: false, connecting: false, hasCadence: false, metrics: emptyTrainerMetrics(),
+    connected: false, connecting: false, hasCadence: false, powerAt: null, metrics: emptyTrainerMetrics(),
     lastDataAt: null, features: null, deviceInfo: null, status: "Rodillo desconectado"
   });
   state.calibration = emptyCalibrationState();
@@ -1687,6 +1700,8 @@ async function connectTrainer() {
     try {
       await client.connect();
       if (!client.connected) throw new Error("Rodillo desconectado");
+      state.trainer.learnedMax = null;
+      state.trainer.rejectsDescent = false;
       markConnected(client);
       showMessage(state.trainer.features?.simulationParameters === false
         ? "Rodillo conectado. Registra datos y ERG si está disponible, pero no anuncia control FTMS de pendiente."
@@ -1751,6 +1766,7 @@ async function recoverTrainer(reason) {
       client.disconnect();
       state.trainer.lastDataAt = null;
       state.trainer.hasCadence = false;
+      state.trainer.powerAt = null;
       state.trainer.metrics = emptyTrainerMetrics();
       diagnostics.reason = reason + " · " + error.message;
     } finally {
@@ -1781,12 +1797,13 @@ setInterval(() => {
   if (!state.trainer.connected || !t?.running || document.hidden) return;
   const last = state.trainer.lastDataAt;
   // Silence after movement, not a series of valid samples at zero speed.
-  if (Date.now() - Math.max(last || 0, t.monitorSince) >= 8000 && (!last || state.trainer.metrics.speed_kph > 0.2)) {
+  if (Date.now() - Math.max(last || 0, t.monitorSince) >= 8000 && (!last || t.speed > 0.2 || state.trainer.metrics.speed_kph > 0.2)) {
     recoverTrainer("Sin datos durante 8 s");
   }
 }, 1000);
 
 function handleTrainerData(metrics) {
+  if (metrics.power_w != null) state.trainer.powerAt = Date.now();
   if (metrics.cadence_rpm != null) state.trainer.hasCadence = true;
   state.trainer.metrics = {
     ...state.trainer.metrics,
@@ -1794,8 +1811,14 @@ function handleTrainerData(metrics) {
   };
   state.trainer.lastDataAt = Date.now();
   updateCalibrationFromSpeed();
-  if (state.training) syncTrainingFromTrainer();
-  if ((state.calibration.open || state.view === "settings" || state.view === "profile") && !state.message) render();
+  if (state.view === "settings") {
+    const m = state.trainer.metrics;
+    const values = [m.speed_kph.toFixed(1) + " km/h", Math.round(m.cadence_rpm) + " rpm", Math.round(m.power_w) + " W"];
+    document.querySelectorAll("[data-live-metrics] strong").forEach((node, i) => {
+      if (i < values.length) node.textContent = values[i];
+    });
+  }
+  if ((state.calibration.open || state.view === "profile") && !state.message) render();
 }
 
 function handleTrainerMachineStatus(status) {
@@ -1919,32 +1942,38 @@ function tickTraining() {
   if (!state.training?.running || recovery || !state.trainer.connected) return;
   const route = state.selectedRoute;
   const t = state.training;
-  syncTrainingFromTrainer();
   if (!hasLiveTrainerData()) {
     render();
     return;
   }
-  const paused = t.speed <= 0.2;
   const segment = trainingSegment(route, t.km);
-  const grade = applyTrainerGradeSettings(segment?.grade_percent ?? 0);
+  const grade = segment?.grade_percent ?? 0;
+  const { metrics, powerAt, hasCadence } = state.trainer;
+  const watts = powerAt == null ? null : hasFreshPower() ? Math.max(0, metrics.power_w) : 0;
+  const pedaling = hasCadence ? metrics.cadence_rpm > 0 : (watts ?? metrics.speed_kph) > 0;
   const altitude = interpolateAltitude(segment, t.km, route.start_altitude_m);
   if (t.ramp != null) {
-    if (paused || (state.trainer.hasCadence && !state.trainer.metrics.cadence_rpm)) {
+    if (!pedaling) {
       render();
       return;
     }
     t.ramp = Math.min(1, t.ramp + 0.2);
   }
+  // At descent speeds a single second can span several 5 m profile points.
+  const gradeAt = meters => trainingSegment(route, t.km + meters / 1000)?.grade_percent ?? grade;
+  const motion = simulateSecond(t.speed, watts, gradeAt, state.settings, metrics.speed_kph);
+  t.speed = motion.speed;
+  const paused = motion.meters < 0.01 && t.speed < 0.05;
   // Recording and rendering must not wait on Bluetooth I/O.
   sendCurrentGradeToTrainer();
   const sample = {
     timestamp_ms: Date.now(),
     elapsed_seconds: t.elapsed + 1,
     km: t.km,
-    speed_kph: paused ? 0 : t.speed,
+    speed_kph: paused ? 0 : motion.meters * 3.6,
     cadence_rpm: paused ? 0 : Math.round(state.trainer.metrics.cadence_rpm),
-    power_w: paused ? 0 : Math.round(state.trainer.metrics.power_w),
-    grade_percent: grade * (t.ramp ?? 1),
+    power_w: paused ? 0 : Math.round(watts ?? 0),
+    grade_percent: grade,
     altitude_m: altitude,
     paused
   };
@@ -1953,7 +1982,7 @@ function tickTraining() {
   t.elapsed += 1;
   if (!paused) {
     t.activeSeconds += 1;
-    t.km = Math.min(route.distance_km, t.km + t.speed / 3600);
+    t.km = Math.min(route.distance_km, t.km + motion.meters / 1000);
   }
   if (t.km >= route.distance_km) {
     saveActivity("completed");
@@ -1962,13 +1991,8 @@ function tickTraining() {
   }
 }
 
-function syncTrainingFromTrainer() {
-  if (!state.training) return;
-  state.training.speed = currentTrainerSpeed();
-}
-
-function currentTrainerSpeed() {
-  return hasLiveTrainerData() ? Number(state.trainer.metrics.speed_kph || 0) : 0;
+function hasFreshPower() {
+  return state.trainer.powerAt && Date.now() - state.trainer.powerAt < 4000;
 }
 
 function hasLiveTrainerData() {
@@ -1980,11 +2004,29 @@ async function sendCurrentGradeToTrainer(force = false) {
   if (state.trainer.features?.simulationParameters === false) return;
   const client = trainerClient;
   const segment = trainingSegment(state.selectedRoute, state.training.km);
-  const grade = applyTrainerGradeSettings(segment?.grade_percent ?? 0);
+  const t = state.training;
+  const trainer = state.trainer;
+  const profile = trainerProfile(trainer.deviceInfo, state.settings);
+  profile.max = Math.min(profile.max, trainer.learnedMax ?? Infinity);
+  const target = resistanceGrade(segment?.grade_percent ?? 0, state.settings, profile, trainer.metrics, t.speed);
+  const min = trainer.rejectsDescent ? 0 : -state.settings.trainer_descent_limit;
+  const grade = Math.max(min, Math.min(profile.max, smoothGrade(client.lastGrade ?? 0, target * (t.ramp ?? 1))));
   try {
-    await client.setGrade(grade * (state.training.ramp ?? 1), { force });
+    await client.setGrade(grade, { force });
+    if (client === trainerClient && state.training === t && state.view === "training") {
+      const confirmed = client.lastGrade;
+      for (const label of document.querySelectorAll("[data-trainer-grade]")) {
+        label.textContent = confirmed == null ? "—" : confirmed.toFixed(1) + "%";
+      }
+    }
   } catch (error) {
-    if (trainerClient === client) showMessage(error.message);
+    if (trainerClient !== client || t !== state.training || (!force && !t.running)) return;
+    if (error.ftmsResult === 3 && grade !== 0) {
+      // Invalid parameter, not a radio timeout. Back off for this device only.
+      if (grade < 0) trainer.rejectsDescent = true;
+      else trainer.learnedMax = Math.max(0, Math.ceil(grade) - 1);
+      showMessage("El rodillo ha rechazado la pendiente. Ajustando el límite de esta conexión.");
+    } else showMessage(error.message);
   }
 }
 
@@ -2014,7 +2056,7 @@ async function saveActivity(status) {
       status,
       active_seconds: t.activeSeconds,
       total_seconds: t.elapsed,
-      distance_km: Number(t.km.toFixed(2)),
+      distance_km: t.km,
       completed_elevation_m: Math.max(0, lastAltitude - route.start_altitude_m),
       samples: t.samples,
       ...averages
@@ -2303,6 +2345,10 @@ async function sendTargetPowerToTrainer(powerWatts, force = false) {
 async function saveSettingsPayload(overrides = {}) {
   const s = state.settings;
   const payload = {
+    bike_weight_kg: s.bike_weight_kg,
+    trainer_difficulty: s.trainer_difficulty,
+    trainer_max_grade: s.trainer_max_grade,
+    trainer_descent_limit: s.trainer_descent_limit,
     enable_negative_grades: s.enable_negative_grades,
     rider_weight_kg: s.rider_weight_kg,
     ftp_w: s.ftp_w || 0,
@@ -2316,7 +2362,14 @@ async function saveSettingsPayload(overrides = {}) {
 
 async function saveSettings() {
   const root = document.querySelector(".settings-panel");
+  for (const field of root.querySelectorAll("input[type=number]")) {
+    if (!field.reportValidity()) return;
+  }
   const settings = {
+    bike_weight_kg: Number(root.querySelector("[name=bike_weight_kg]").value),
+    trainer_difficulty: Number(root.querySelector("[name=trainer_difficulty]").value),
+    trainer_max_grade: Number(root.querySelector("[name=trainer_max_grade]").value),
+    trainer_descent_limit: Number(root.querySelector("[name=trainer_descent_limit]").value),
     ...(state.settings.can_manage_import_key ? {
       openai_api_key: root.querySelector("[name='openai_api_key']").value,
       clear_openai_api_key: root.querySelector("[name='clear_openai_api_key']").checked
@@ -2531,11 +2584,6 @@ function getSegmentAtKm(segments, km) {
   return segments.find((segment) => km >= segment.start_km && km < segment.end_km) ?? segments.find((segment) => km <= segment.end_km) ?? segments.at(-1);
 }
 
-function applyTrainerGradeSettings(grade) {
-  const s = state.settings;
-  return s.enable_negative_grades ? grade : Math.max(0, grade);
-}
-
 function connectedTrainerName() {
   const info = state.trainer.deviceInfo;
   if (!state.trainer.connected) return "Rodillo inteligente";
@@ -2552,7 +2600,9 @@ function trainerControlSummary() {
   if (state.trainer.features?.simulationParameters === false) {
     return "Leyendo los datos del rodillo; este modelo no anuncia control FTMS de pendiente.";
   }
-  return "Leyendo datos reales y enviando la pendiente mediante Bluetooth FTMS.";
+  return state.trainer.powerAt
+    ? "Velocidad virtual según potencia, peso y pendiente real."
+    : "Sin potencia detectada. Se usa la velocidad del rodillo y se simulan las bajadas.";
 }
 
 function interpolateAltitude(segment, km, fallback) {
