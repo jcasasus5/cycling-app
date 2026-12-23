@@ -1,0 +1,100 @@
+<!doctype html>
+<!-- Bakes CC0 tree models into cards and impostors. Driven by materiales.py. -->
+<script type="importmap">{"imports":{"three":"/static/lab/three/three.module.min.js"}}</script>
+<script type=module>
+import * as T from 'three';import {GLTFLoader} from '/addons/loaders/GLTFLoader.js';
+const RT=1024;
+const r=new T.WebGLRenderer({antialias:false});r.setSize(16,16);r.setClearColor(0,0);
+const rt=new T.WebGLRenderTarget(RT,RT,{samples:4});
+const seedr=s=>()=>(s=Math.imul(s^s>>>15,2246822519)+0x9e3779b9|0,(s>>>0)/4294967296);
+// job: {name,model,node,scale,clusters,cell,cols,rows, leaf:'regex', alpha}
+window.bake=async job=>{
+  const g=await new GLTFLoader().loadAsync(`/models/${job.model}/${job.model}.gltf`);
+  const node=g.scene.children.find(o=>o.name.startsWith(job.node||''));node.position.set(0,0,0);node.updateMatrixWorld(true);
+  const meshes=[];node.traverse(o=>o.isMesh&&meshes.push(o));
+  const leaf=new RegExp(job.leaf),trunk=new RegExp(job.trunk);
+  // Density grid -> ambient occlusion.
+  const box=new T.Box3().setFromObject(node),N=56,size=Math.max(...box.getSize(new T.Vector3()).toArray())*1.02,cs=size/N;
+  const o0=box.getCenter(new T.Vector3()).subScalar(size/2);
+  const den=new Float32Array(N**3),id=(x,y,z)=>(z*N+y)*N+x;
+  const cellOf=(x,y,z)=>id(Math.min(N-1,Math.max(0,(x-o0.x)/cs|0)),Math.min(N-1,Math.max(0,(y-o0.y)/cs|0)),Math.min(N-1,Math.max(0,(z-o0.z)/cs|0)));
+  for(const m of meshes){if(!leaf.test(m.material.name))continue;const p=m.geometry.attributes.position.array,ix=m.geometry.index.array;
+    for(let i=0;i<ix.length;i+=3){const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3;const ux=p[b]-p[a],uy=p[b+1]-p[a+1],uz=p[b+2]-p[a+2],vx=p[c]-p[a],vy=p[c+1]-p[a+1],vz=p[c+2]-p[a+2];
+      den[cellOf((p[a]+p[b]+p[c])/3,(p[a+1]+p[b+1]+p[c+1])/3,(p[a+2]+p[b+2]+p[c+2])/3)]+=.5*Math.hypot(uy*vz-uz*vy,uz*vx-ux*vz,ux*vy-uy*vx)/(cs*cs)}}
+  const dirs=[];for(let i=0;i<22;i++){const y=1-1.35*(i+.5)/22,a=i*2.39996,q=Math.sqrt(Math.max(0,1-y*y));dirs.push([q*Math.cos(a),y,q*Math.sin(a),.35+.65*Math.max(0,y)])}
+  const ao=new Float32Array(N**3);
+  for(let z=0;z<N;z++)for(let y=0;y<N;y++)for(let x=0;x<N;x++){let s=0,w=0;for(const[dx,dy,dz,k]of dirs){let t=0;for(let j=1;j<14;j++){const X=x+dx*j|0,Y=y+dy*j|0,Z=z+dz*j|0;if(X<0||Y<0||Z<0||X>=N||Y>=N||Z>=N)break;t+=den[id(X,Y,Z)]}s+=k*Math.exp(-t*(job.occ||.16));w+=k}ao[id(x,y,z)]=s/w}
+  const aoAt=(x,y,z)=>{const fx=Math.min(N-1.01,Math.max(0,(x-o0.x)/cs-.5)),fy=Math.min(N-1.01,Math.max(0,(y-o0.y)/cs-.5)),fz=Math.min(N-1.01,Math.max(0,(z-o0.z)/cs-.5)),i=fx|0,j=fy|0,k=fz|0,a=fx-i,b=fy-j,c=fz-k;let s=0;for(let q=0;q<8;q++)s+=ao[id(i+(q&1),j+(q>>1&1),k+(q>>2))]*(q&1?a:1-a)*(q>>1&1?b:1-b)*(q>>2?c:1-c);return s};
+  for(const m of meshes){const p=m.geometry.attributes.position.array,n=p.length/3,a=new Uint8Array(n*4);for(let i=0;i<n;i++){const v=255*Math.min(1,.3+.95*aoAt(p[i*3],p[i*3+1],p[i*3+2]));a[i*4]=a[i*4+1]=a[i*4+2]=v;a[i*4+3]=255}
+    m.geometry.setAttribute('color',new T.BufferAttribute(a,4,true));
+    const old=m.material;m.material=new T.ShaderMaterial({name:old.name,side:2,uniforms:{t:{value:old.map},cut:{value:old.transparent?.45:0},gain:{value:leaf.test(old.name)?(job.gain||1):1}},vertexShader:'attribute vec4 color;varying vec2 u;varying float a;void main(){u=uv;a=color.r;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader:'uniform sampler2D t;uniform float cut,gain;varying vec2 u;varying float a;void main(){vec4 c=texture2D(t,u);if(c.a<cut)discard;vec3 s=mix(c.rgb*12.92,1.055*pow(c.rgb,vec3(1./2.4))-.055,step(.0031308,c.rgb));gl_FragColor=vec4(s*a*gain,1.);}'})}
+  const cam=new T.OrthographicCamera(-1,1,1,-1,-60,60),scene=new T.Scene();scene.add(node);
+  const atlasW=job.cols*job.cw,atlasH=job.rows*job.ch,acc=new Float32Array(atlasW*atlasH*4),buf=new Uint8Array(RT*RT*4);
+  function shoot(cell,center,right,upv,hw,hh){ // cell: x0,y0,w,h in px (top-left)
+    const nrm=right.clone().cross(upv).normalize();cam.left=-hw;cam.right=hw;cam.top=hh;cam.bottom=-hh;cam.updateProjectionMatrix();
+    cam.matrixAutoUpdate=false;cam.matrix.makeBasis(right,upv,nrm).setPosition(center);cam.matrixWorld.copy(cam.matrix);cam.matrixWorldInverse.copy(cam.matrix).invert();cam.matrixWorldAutoUpdate=false;
+    r.setRenderTarget(rt);r.clear();r.render(scene,cam);r.readRenderTargetPixels(rt,0,0,RT,RT,buf);
+    const [x0,y0,w,h]=cell;const sx=RT/w,sy=RT/h;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a0=0,a1=0,a2=0,a3=0,n=0;for(let j=Math.floor(y*sy);j<Math.floor((y+1)*sy);j++)for(let i=Math.floor(x*sx);i<Math.floor((x+1)*sx);i++){const k=(j*RT+i)*4;a0+=buf[k];a1+=buf[k+1];a2+=buf[k+2];a3+=buf[k+3];n++}
+      const k=((y0+h-1-y)*atlasW+x0+x)*4;acc[k]=a0/n;acc[k+1]=a1/n;acc[k+2]=a2/n;acc[k+3]=a3/n}}
+  const Y=new T.Vector3(0,1,0);const result={size:box.getSize(new T.Vector3()).toArray(),min:box.min.toArray(),max:box.max.toArray()};
+  if(job.views){ // impostors: one row, `views` azimuths
+    const half=Math.max(-box.min.x,box.max.x,-box.min.z,box.max.z),top=box.max.y;const hw=half*1.02,hh=(top+.15)/2*1.01;
+    result.half=hw;result.height=hh*2;
+    for(let v=0;v<job.views;v++){const a=v/job.views*Math.PI*2,rg=new T.Vector3(Math.cos(a),0,-Math.sin(a));
+      const el=job.elev||0;const nr=rg.clone().cross(Y);const upv=Y.clone().multiplyScalar(Math.cos(el)).addScaledVector(nr,-Math.sin(el));
+      shoot([(job.offset||0)+v*job.cw,0,job.cw,job.ch],new T.Vector3(0,hh-.15,0),rg,upv,hw,hh)}
+  }else{
+    // k-means over occupied leaf cells
+    const pts=[];for(let z=0;z<N;z++)for(let y=0;y<N;y++)for(let x=0;x<N;x++){const w=den[id(x,y,z)];if(w>.02)pts.push([o0.x+(x+.5)*cs,o0.y+(y+.5)*cs,o0.z+(z+.5)*cs,w,id(x,y,z)])}
+    const K=job.clusters,rnd=seedr(7),sy=job.flat||1.5;let C=[pts[rnd()*pts.length|0].slice(0,3)];
+    const d2=(p,c)=>(p[0]-c[0])**2+((p[1]-c[1])*sy)**2+(p[2]-c[2])**2;
+    while(C.length<K){let best=-1,b;for(let t=0;t<400;t++){const p=pts[rnd()*pts.length|0];const d=Math.min(...C.map(c=>d2(p,c)));if(d>best){best=d;b=p}}C.push(b.slice(0,3))}
+    let asg;for(let it=0;it<30;it++){const S=C.map(()=>[0,0,0,0]);asg=pts.map(p=>{let b=0,bd=1e9;C.forEach((c,i)=>{const d=d2(p,c);if(d<bd){bd=d;b=i}});const w=Math.sqrt(p[3]);S[b][0]+=p[0]*w;S[b][1]+=p[1]*w;S[b][2]+=p[2]*w;S[b][3]+=w;return b});C=C.map((c,i)=>S[i][3]?S[i].slice(0,3).map(v=>v/S[i][3]):c)}
+    const cellC=new Int16Array(N**3).fill(-1);pts.forEach((p,i)=>cellC[p[4]]=asg[i]);
+    const near=(x,y,z)=>{let b=0,bd=1e9;for(let i=0;i<K;i++){const c=C[i],d=(x-c[0])**2+((y-c[1])*sy)**2+(z-c[2])**2;if(d<bd){bd=d;b=i}}return b};
+    // split indices per cluster; trunk excluded
+    const parts=[];for(const m of meshes){if(trunk.test(m.material.name)){m.visible=false;continue}
+      const p=m.geometry.attributes.position.array,ix=m.geometry.index.array,n=ix.length/3,lab=new Uint8Array(n),cnt=new Uint32Array(K);
+      for(let i=0;i<n;i++){const a=ix[i*3]*3;const q=cellC[cellOf(p[a],p[a+1],p[a+2])];lab[i]=q>=0?q:near(p[a],p[a+1],p[a+2]);cnt[lab[i]]++}
+      const off=new Uint32Array(K+1);for(let i=0;i<K;i++)off[i+1]=off[i]+cnt[i];const o=off.slice(),out=new Uint32Array(ix.length);
+      for(let i=0;i<n;i++){const k=o[lab[i]]++;out[k*3]=ix[i*3];out[k*3+1]=ix[i*3+1];out[k*3+2]=ix[i*3+2]}
+      m.geometry.setIndex(new T.BufferAttribute(out,1));parts.push([m,off])}
+    const cards=[];let cell=0;
+    for(let k=0;k<K;k++){
+      // weighted bounds from a point sample of the triangles
+      const P=[];for(const[m,off]of parts){const p=m.geometry.attributes.position.array,ix=m.geometry.index.array;const n=off[k+1]-off[k],st=Math.max(1,n/6000|0);for(let i=off[k];i<off[k+1];i+=st){const a=ix[i*3]*3;P.push([p[a],p[a+1],p[a+2]])}m.geometry.setDrawRange(off[k]*3,n*3)}
+      const c=[0,1,2].map(i=>P.reduce((s,p)=>s+p[i],0)/P.length);
+      let rad=new T.Vector3(c[0]-(job.axis?.[0]||0),0,c[2]-(job.axis?.[1]||0));if(rad.length()<.35)rad.set(Math.cos(k*2.4),0,Math.sin(k*2.4));rad.normalize();
+      // slope of the branch plate along the radial direction
+      let sxy=0,sxx=0;for(const p of P){const x=(p[0]-c[0])*rad.x+(p[2]-c[2])*rad.z;sxy+=x*(p[1]-c[1]);sxx+=x*x}
+      const slope=Math.max(-.7,Math.min(.9,sxy/sxx));const e=rad.clone().addScaledVector(Y,slope).normalize(),t=new T.Vector3().crossVectors(Y,rad).normalize(),n=new T.Vector3().crossVectors(t,e).normalize();if(n.y<0)n.negate();
+      const planes=[[e,n],[t,n],[t,e]];
+      for(const[a,b]of planes.slice(0,job.cardsPer||3)){
+        const A=P.map(p=>(p[0]-c[0])*a.x+(p[1]-c[1])*a.y+(p[2]-c[2])*a.z).sort((x,y)=>x-y),B=P.map(p=>(p[0]-c[0])*b.x+(p[1]-c[1])*b.y+(p[2]-c[2])*b.z).sort((x,y)=>x-y);
+        const q=(v,f)=>v[Math.min(v.length-1,f*v.length|0)];const m=.12;const a0=q(A,.004)-m,a1=q(A,.996)+m,b0=q(B,.004)-m,b1=q(B,.996)+m;
+        const ctr=new T.Vector3(...c).addScaledVector(a,(a0+a1)/2).addScaledVector(b,(b0+b1)/2);
+        const cx=cell%job.cols,cy=cell/job.cols|0;cell++;
+        shoot([cx*job.cw+2,cy*job.ch+2,job.cw-4,job.ch-4],ctr,a,b,(a1-a0)/2,(b1-b0)/2);
+        cards.push({c:ctr.toArray(),a:a.clone().multiplyScalar((a1-a0)/2).toArray(),b:b.clone().multiplyScalar((b1-b0)/2).toArray(),uv:[(cx*job.cw+2)/atlasW,(cy*job.ch+2)/atlasH,((cx+1)*job.cw-2)/atlasW,((cy+1)*job.ch-2)/atlasH]});
+      }}
+    result.cards=cards;
+    // trunk rings with averaged albedo
+    const tm=meshes.filter(m=>trunk.test(m.material.name));const rings=[];
+    if(tm.length){const cv=document.createElement('canvas');const H=(job.trunkTop||.96)*Math.max(...tm.map(m=>(m.geometry.computeBoundingBox(),m.geometry.boundingBox.max.y)));const R=job.rings||11;
+      const im=tm[0].material.uniforms.t.value.image;cv.width=im.width;cv.height=im.height;const cx=cv.getContext('2d');cx.drawImage(im,0,0);const px=cx.getImageData(0,0,im.width,im.height).data;
+      const p=tm[0].geometry.attributes.position.array,uv=tm[0].geometry.attributes.uv.array;
+      for(let i=0;i<R;i++){const y=H*(i/(R-1))**1.25,h=H/R*.45;let n=0,x=0,z=0,co=[0,0,0];const L=[];for(let j=0;j<p.length/3;j++)if(Math.abs(p[j*3+1]-y)<h){x+=p[j*3];z+=p[j*3+2];n++;L.push(j);const U=((uv[j*2]%1+1)%1*im.width|0),W=((uv[j*2+1]%1+1)%1*im.height|0),q=(W*im.width+U)*4;co[0]+=px[q];co[1]+=px[q+1];co[2]+=px[q+2]}
+        if(!n)continue;x/=n;z/=n;const rr=L.map(j=>Math.hypot(p[j*3]-x,p[j*3+2]-z)).sort((a,b)=>a-b);rings.push({y,x,z,r:rr[rr.length*(i?0.6:0.45)|0],c:co.map(v=>Math.round(v/n))})}}
+    result.trunk=rings;
+  }
+  // unpremultiply + colour bleed into transparent texels
+  const W=atlasW,Hh=atlasH;let col=new Float32Array(W*Hh*4);for(let i=0;i<W*Hh;i++){const a=acc[i*4+3]/255;if(a>.02){for(let k=0;k<3;k++)col[i*4+k]=acc[i*4+k]/a;col[i*4+3]=1}}
+  // push-pull
+  const lv=[[col,W,Hh]];while(lv.at(-1)[1]>1&&lv.at(-1)[2]>1){const[s,w,h]=lv.at(-1),w2=w>>1,h2=h>>1,d=new Float32Array(w2*h2*4);for(let y=0;y<h2;y++)for(let x=0;x<w2;x++){let n=0,q=[0,0,0];for(let j=0;j<2;j++)for(let i=0;i<2;i++){const k=((y*2+j)*w+x*2+i)*4;if(s[k+3]){n++;q[0]+=s[k];q[1]+=s[k+1];q[2]+=s[k+2]}}if(n){const k=(y*w2+x)*4;d[k]=q[0]/n;d[k+1]=q[1]/n;d[k+2]=q[2]/n;d[k+3]=1}}lv.push([d,w2,h2])}
+  for(let l=lv.length-2;l>=0;l--){const[s,w,h]=lv[l],[d,w2,h2]=lv[l+1];for(let y=0;y<h;y++)for(let x=0;x<w;x++){const k=(y*w+x)*4;if(!s[k+3]){const q=(Math.min(h2-1,y>>1)*w2+Math.min(w2-1,x>>1))*4;s[k]=d[q];s[k+1]=d[q+1];s[k+2]=d[q+2];s[k+3]=d[q+3]}}}
+  const out=new Uint8Array(W*Hh*4);for(let i=0;i<W*Hh;i++){out[i*4]=col[i*4];out[i*4+1]=col[i*4+1];out[i*4+2]=col[i*4+2];out[i*4+3]=acc[i*4+3]}
+  await fetch('/'+job.name+'.rgba',{method:'POST',body:out});
+  result.w=W;result.h=Hh;return JSON.stringify(result)}
+</script>

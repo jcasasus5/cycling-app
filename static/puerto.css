@@ -251,3 +251,68 @@ summary {
   font-weight: 650;
   letter-spacing: normal;
 }
+
+.stage-buttons {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  transition: opacity 0.3s;
+}
+.stage-buttons button {
+  display: grid;
+  place-items: center;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0 12px;
+  background: #102e2bd9;
+  color: white;
+}
+.stage-buttons #expand { padding: 0; }
+.stage-buttons svg {
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Full screen: figures along the edges, road and rider in the clear. */
+.ride-full { overflow: hidden; }
+.ride-full #stage { position: fixed; inset: 0; z-index: 5; height: 100%; border-radius: 0; }
+.ride-full .title { top: 18px; left: 22px; }
+.ride-full h1 { font-size: clamp(22px, 2.4vw, 38px); }
+.ride-full .slope { top: 18px; right: 22px; }
+.ride-full .stage-buttons { top: 18px; right: auto; bottom: auto; left: 50%; translate: -50% 0; }
+.ride-full .stats { left: 22px; bottom: 16px; transform: none; justify-content: space-between; gap: 10px; width: 400px; height: 92px; }
+.ride-full .stats b { font-size: 26px; }
+.ride-full .panel {
+  --chart-ink: white;
+  position: fixed;
+  z-index: 6;
+  left: 434px;
+  right: 22px;
+  bottom: 16px;
+  height: 92px;
+  padding: 9px 18px;
+  border-radius: 14px;
+  background: #102e2bd9;
+  color: white;
+}
+.ride-full .panel > :not(.row:first-child, .profile) { display: none !important; }
+.ride-full .profile { height: 48px; margin: 5px 0 0; }
+.ride-idle.riding { cursor: none; }
+.ride-idle.riding .stage-buttons:not(:focus-within) { opacity: 0; }
+@media (max-width: 1000px) {
+  .ride-full .stats { left: 10px; right: 10px; bottom: 10px; width: auto; height: 50px; }
+  .ride-full .stats b { font-size: 18px; }
+  .ride-full .panel { left: 10px; right: 10px; bottom: 66px; height: 58px; padding: 6px 12px; }
+  .ride-full .profile { height: 24px; margin: 3px 0 0; }
+}
+@media (max-width: 1000px) and (max-height: 520px) {
+  .ride-full .stats { right: 51%; }
+  .ride-full .panel { left: 51%; bottom: 10px; height: 50px; }
+  .ride-full .profile { height: 18px; }
+}

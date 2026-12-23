@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
 import lab_terrain as terrain
+import paisaje
 import numpy as np
 import rasterio
 import requests
@@ -253,7 +254,14 @@ def files(key):
         key + "-scene.json",
         *[
             f"assets/{key}-{suffix}"
-            for suffix in ("terrain.bin", "ridges.bin", "ortho.jpg", "preview.jpg")
+            for suffix in (
+                "relief.bin",
+                "light.webp",
+                "cover.webp",
+                "horizon.jpg",
+                "ortho.jpg",
+                "preview.jpg",
+            )
         ],
     ]
 
@@ -268,17 +276,20 @@ def stats(folder, key):
         "Perfil incompleto",
     )
     check(all(len(row) == 13 for row in scene["rows"]), "Escena incompleta")
-    for suffix, size in [
-        ("terrain", scene["grid"][4] * scene["grid"][5]),
-        ("ridges", 360 * 400),
-    ]:
-        raster = np.fromfile(folder / f"assets/{key}-{suffix}.bin", "<i2")
-        if suffix == "terrain":
-            raster = raster / 10
+    nx, ny = scene["grid"][4:6]
+    mesh, ridge, table = paisaje.unpack(
+        (folder / f"assets/{key}-relief.bin").read_bytes(),
+        (ny, nx),
+        (400, 360),
+        (22, 2 * len(points) - 1),
+    )
+    for name, heights in (("valle", mesh / 10), ("horizonte", ridge)):
         check(
-            len(raster) == size and raster.min() >= -500 and raster.max() < 6000,
-            f"Relieve incompleto: {suffix}",
+            heights.min() >= -500 and heights.max() < 6000, f"Relieve incompleto: {name}"
         )
+    check(table[20:].min() > 0, "Márgenes incompletos")
+    for suffix in ("light.webp", "cover.webp", "horizon.jpg"):
+        Image.open(folder / f"assets/{key}-{suffix}").verify()
     Image.open(folder / f"assets/{key}-ortho.jpg").verify()
     z = points[:, 2]
     distance = (len(z) - 1) / 200
@@ -295,7 +306,7 @@ def stats(folder, key):
     }
 
 
-def preview(folder, entry, interactive=False):
+def preview(folder, entry, interactive=False, at=0.75):
     key = entry["id"]
 
     def handle(route):
@@ -317,7 +328,9 @@ def preview(folder, entry, interactive=False):
             headless=not interactive,
             args=["--enable-unsafe-swiftshader"],
         )
-        page = browser.new_page(viewport={"width": 1100, "height": 920})
+        page = browser.new_page(
+            viewport={"width": 1100, "height": 920}, device_scale_factor=1.5
+        )
         page.route("https://climber.test/**", handle)
         page.goto("https://climber.test/static/puerto.html?id=" + key)
         page.wait_for_selector("#sky:not(.preparing) canvas")
@@ -326,9 +339,10 @@ def preview(folder, entry, interactive=False):
             page.wait_for_event("close", timeout=0)
         else:
             page.add_style_tag(
-                content="#stage{width:744px!important;height:324px!important} #stage>:not(#sky){display:none!important}"
+                content="#stage{width:744px!important;height:324px!important;border-radius:0!important}"
+                "#stage:after,#stage>:not(#sky){display:none!important}"
             )
-            m = round(entry["stats"]["distance_km"] * 150) * 5
+            m = round(entry["stats"]["distance_km"] * 200 * at) * 5
             page.eval_on_selector(
                 "#seek", '(e,m)=>{e.value=m;e.dispatchEvent(new Event("input"))}', m
             )
@@ -336,9 +350,10 @@ def preview(folder, entry, interactive=False):
                 'm=>document.querySelector("#distance").textContent.startsWith((m/1000).toFixed(2))',
                 arg=m,
             )
+            page.wait_for_timeout(500)
             check(not page.inner_text("#fallback"), "No se pudo dibujar la escena")
             page.locator("#sky canvas").screenshot(
-                path=folder / f"assets/{key}-preview.jpg", quality=90
+                path=folder / f"assets/{key}-preview.jpg", quality=84
             )
         browser.close()
 
@@ -384,6 +399,7 @@ def generate(args):
     terrain.lab = folder
     terrain.boxes[key] = bounds
     terrain.scenery(key, args.country)
+    landscape(key, folder)
     entry = {
         "id": key,
         "name": name,
@@ -405,6 +421,63 @@ def generate(args):
     print("Portada:", folder / f"assets/{key}-preview.jpg")
     print("Revisar con: uv run scripts/puertos.py revisar", key)
     return key
+
+
+def raster(path):
+    """French WMS responses are bare float32 rasters of known size."""
+    raw = np.fromfile(path, "<f4")
+    return raw.reshape(4096, 2048) if path.name in ("dem", "trees") else raw.reshape(2048, 3072)
+
+
+def copernicus(*paths):
+    sources = [paisaje.Dem.tif(p) for p in paths]
+
+    def sample(xy):
+        out = np.zeros(len(xy))
+        for dem in sources:
+            west, north, width, height = dem.box
+            x, y = xy.T
+            inside = (x >= west) & (x <= west + width) & (y <= north) & (y >= north - height)
+            out[inside] = dem(xy[inside])
+        return out
+
+    return sample
+
+
+def landscape(key, folder=LAB):
+    """Second stage: relief, land cover and horizon. Reuses the original downloads."""
+    spec = WORK / key / "request.json"
+    if spec.exists():
+        fr = json.loads(spec.read_text())["country"] == "fr"
+    else:
+        fr = next(c.get("fr", False) for c in catalog() if c["id"] == key)
+    old = WORK / "_fuentes"
+    box = {"angliru": [-5.96, 43.26, 0.08, 0.05], "portalet": [-0.46, 43, 0.1, 0.21]}.get(key)
+    if box:
+        file = folder / f"{key}-scene.json"
+        scene = json.loads(file.read_text())
+        scene.setdefault("grid", box)
+        file.write_text(json.dumps(scene, separators=(",", ":")) + "\n")
+    else:
+        box = json.loads((folder / f"{key}-scene.json").read_text())["grid"][:4]
+    inputs = WORK / key / "inputs" if spec.exists() else old / "cols"
+    ortho = None
+    if key == "angliru":
+        dem, far = (paisaje.Dem.tif(old / f) for f in ("ang.tif", "hill.tif"))
+        canopy, ortho = None, folder / "assets/angliru-pnoa.jpg"
+    elif fr:
+        portalet = key == "portalet"
+        dem = paisaje.Dem(paisaje.gaussian_filter(raster(old / "ports/dem" if portalet else inputs / f"{key}.dem"), 1.2), *box)
+        canopy = raster(old / "ports/trees" if portalet else inputs / f"{key}.trees")
+        tiles = sorted(inputs.glob("*_*.tif")) if spec.exists() else sorted((old / "ports").glob("4?.tif"))
+        far = copernicus(*tiles)
+    else:
+        parts = [inputs / f"{key}.tif"]
+        if not parts[0].exists():
+            parts = [inputs / "40.715,40.81.tif", inputs / "40.62,40.715.tif"]
+        dem, far = paisaje.Dem.tif(*parts), paisaje.Dem.tif(inputs / f"{key}.hill")
+        canopy = None
+    return paisaje.build(folder, key, dem, far, canopy, fetch, WORK / key / "paisaje", ortho)
 
 
 def process(action, key):
@@ -458,6 +531,10 @@ def main():
     gen.add_argument("--id", help="Identificador único para esta vertiente")
     for cmd in ["revisar", "aprobar"]:
         commands.add_parser(cmd).add_argument("id")
+    redo = commands.add_parser(
+        "paisaje", help="Regenerar el paisaje de puertos del catálogo"
+    )
+    redo.add_argument("ids", nargs="+")
     if len(sys.argv) == 1:
         name = input("Nombre del puerto: ").strip()
         start = input("Salida (localidad o longitud,latitud): ").strip()
@@ -480,6 +557,11 @@ def main():
     args = parser.parse_args()
     if args.command == "generar":
         generate(args)
+    elif args.command == "paisaje":
+        known = {c["id"] for c in catalog()}
+        for key in args.ids:
+            check(key in known, f"No figura en el catálogo: {key}")
+            landscape(key)
     else:
         process(args.command, args.id)
 

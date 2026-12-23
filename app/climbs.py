@@ -12,14 +12,13 @@ from pydantic import Field
 
 from app import db, supabase_db
 from app.auth import AuthContext, auth_enabled, require_user
-from app.models import Route, RouteCreate, RouteSegmentBase
+from app.models import ClimbGhost, ClimbRecord, Route, RouteCreate, RouteSegmentBase
 
 router = APIRouter()
 LAB = Path(__file__).resolve().parents[1] / "static" / "lab"
-CATALOG = {
-    item["id"]: f"{item['name']} desde {item['from']}"
-    for item in json.loads((LAB / "catalog.json").read_text(encoding="utf-8"))
-}
+_ENTRIES = json.loads((LAB / "catalog.json").read_text(encoding="utf-8"))
+CATALOG = {item["id"]: f"{item['name']} desde {item['from']}" for item in _ENTRIES}
+LENGTHS = {item["id"]: item["stats"]["distance_km"] for item in _ENTRIES}
 COVERS = {key: f"/static/lab/assets/{key}-preview.jpg" for key in CATALOG}
 
 
@@ -60,3 +59,29 @@ def activity_route(key: str, auth: AuthContext = Depends(require_user)) -> Route
         if auth_enabled()
         else db.create_route(draft)
     )
+
+
+def _climb(key: str) -> tuple[str, float]:
+    """Identity and real length: the rider's own copy of the route isn't trusted."""
+    if key not in COVERS:
+        raise HTTPException(404, "Puerto no encontrado.")
+    return COVERS[key], LENGTHS[key]
+
+
+@router.get("/api/climbs/{key}/leaderboard", response_model=list[ClimbRecord])
+def leaderboard(key: str, auth: AuthContext = Depends(require_user)) -> list[ClimbRecord]:
+    climb = _climb(key)
+    return supabase_db.climb_leaderboard(auth, *climb) if auth_enabled() else db.climb_leaderboard(*climb)
+
+
+@router.get("/api/climbs/{key}/ghosts/{activity_id}", response_model=ClimbGhost)
+def ghost(key: str, activity_id: int, auth: AuthContext = Depends(require_user)) -> ClimbGhost:
+    climb = _climb(key)
+    found = (
+        supabase_db.climb_ghost(auth, *climb, activity_id)
+        if auth_enabled()
+        else db.climb_ghost(*climb, activity_id)
+    )
+    if found is None:
+        raise HTTPException(404, "Ese tiempo ya no está en la clasificación.")
+    return found

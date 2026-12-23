@@ -5,8 +5,10 @@ import {
   alignClimbStops,
   climbProfile,
   drawClimbProfile,
-} from "./lab/climbs.js?v=6";
+} from "./lab/climbs.js?v=9";
+import { Legs, Stance, TYPICAL_FTP, climbingEffort } from "./lab/stance.js?v=1";
 import { FtmsTrainer } from "./ftms-trainer.js";
+import { fullView, FULL_ICON, EXIT_ICON } from "./lab/fullscreen.js?v=1";
 const $ = (id) => document.getElementById(id);
 const status = (text) => ($("status").textContent = text);
 const id = new URLSearchParams(location.search).get("id");
@@ -38,7 +40,7 @@ async function startDemo(climb) {
     data = {},
     fresh = 0,
     draw,
-    phase = 0;
+    building = false;
   const grade = () => points[Math.round(m / 5)][3];
   const target = () => Math.min(8, Math.max(0, grade() / 2));
   const bike = new FtmsTrainer({
@@ -63,6 +65,9 @@ async function startDemo(climb) {
         : bike.connected
           ? "Pedalear"
           : "Iniciar demo";
+    $("fullPlay").disabled = busy;
+    $("fullPlay").textContent = $("play").textContent;
+    document.body.classList.toggle("riding", running);
     $("pair").disabled = busy || running;
     $("pair").textContent = bike.connected ? "Desconectar" : "Conectar rodillo";
     $("pace").hidden = bike.connected;
@@ -168,10 +173,23 @@ async function startDemo(climb) {
     }
   }, 1000);
   const chart = $("chart");
+  $("fullPlay").onclick = () => $("play").click();
+  const full = fullView(() => true, expanded);
+  function expanded() {
+    const label = full.on ? "Salir de pantalla completa" : "Pantalla completa";
+    $("expand").innerHTML = full.on ? EXIT_ICON : FULL_ICON;
+    $("expand").ariaLabel = label;
+    $("expand").title = label + " (F)";
+    $("fullPlay").hidden = !full.on;
+  }
+  expanded();
+  $("expand").onclick = () => full.toggle();
   function profile() {
     drawClimbProfile(chart, points, m);
   }
   let painted = -1;
+  const legs = new Legs(), stance = new Stance();
+  const average = Math.max(0.01, (points.at(-1)[2] - points[0][2]) / end);
   $("weather").onchange = () => (painted = -1);
   function frame(now) {
     const dt = Math.min(1, Math.max(0, (now - last) / 1000));
@@ -192,7 +210,15 @@ async function startDemo(climb) {
         : 82
       : 0;
     m = Math.min(end, m + (speed * dt) / 3.6);
-    phase += (dt * rpm * Math.PI) / 30;
+    legs.update(dt, rpm);
+    if (running) {
+      // Without a trainer, whoever is steeper than usual makes the rider work harder.
+      const slope = grade() / 100;
+      const load = bike.connected
+        ? (live ? data.power_w || 0 : 0) / (TYPICAL_FTP * 75)
+        : climbingEffort(speed / 3.6, slope) / climbingEffort(speed / 3.6, average);
+      stance.update(dt, { load, cadence: rpm, slope });
+    }
     if (m >= end && running) stop("¡Has llegado a la meta!");
     if (painted !== m) {
       $("seek").value = m;
@@ -205,9 +231,10 @@ async function startDemo(climb) {
     $("speed").textContent = speed.toFixed(1);
     $("rpm").textContent = Math.round(rpm);
     $("watts").textContent = running && live ? (data.power_w ?? "—") : "—";
-    if (draw && (running || painted !== m)) {
+    if (draw && (running || building || painted !== m)) {
       try {
-        draw(m, phase);
+        // True while the scenery around a new position is still arriving.
+        building = draw(m, legs.phase, null, { stand: stance.standing, effort: stance.load });
       } catch (error) {
         draw = null;
         $("fallback").textContent =
@@ -225,7 +252,7 @@ async function startDemo(climb) {
   const host = $("sky");
   host.classList.add("preparing");
   try {
-    const { scene } = await import("./lab/alpine.js?v=7");
+    const { scene } = await import("./lab/alpine.js?v=10");
     draw = await scene(host, points, climb, $("weather"));
     painted = -1;
   } catch (error) {

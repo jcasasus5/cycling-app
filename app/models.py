@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 ActivityStatus = Literal["completed", "partial"]
@@ -115,6 +115,24 @@ class RideEffort(BaseModel):
     ftp_w: int
 
 
+class ClimbRecord(BaseModel):
+    place: int
+    activity_id: int
+    name: str
+    is_me: bool
+    seconds: float
+    finished_on: str
+
+
+class ClimbGhost(BaseModel):
+    """Clock, position and cadence at the start of every recorded second."""
+
+    seconds: float
+    times: list[float]
+    meters: list[float]
+    cadence: list[int]
+
+
 class StravaConnection(BaseModel):
     configured: bool
     connected: bool
@@ -142,6 +160,7 @@ class RideSettings(BaseModel):
 
 class AppSettings(RideSettings):
     can_manage_import_key: bool = False
+    display_name: str = ""
     openai_api_key: str = ""
     openai_api_key_configured: bool = False
     enable_negative_grades: bool = True
@@ -155,12 +174,23 @@ class AppSettings(RideSettings):
 class AppSettingsUpdate(RideSettings):
     openai_api_key: str = ""
     clear_openai_api_key: bool = False
+    # Tabs opened before this setting existed don't send it: None keeps the name.
+    display_name: str | None = Field(default=None, max_length=24)
     enable_negative_grades: bool = True
     rider_weight_kg: float = Field(default=75, ge=20, le=300)
     ftp_w: int = Field(default=0, ge=0)
     ftp_updated_at: str = ""
     ftp_method: str = ""
     ftp_test_history: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("display_name")
+    @classmethod
+    def printable_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if any(not char.isprintable() for char in value):
+            raise ValueError("El nombre contiene caracteres no válidos.")
+        return " ".join(value.split())
 
 
 class ImportResult(BaseModel):

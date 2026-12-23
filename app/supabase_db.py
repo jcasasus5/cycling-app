@@ -15,6 +15,8 @@ from app.models import (
     ActivitySample,
     AppSettings,
     AppSettingsUpdate,
+    ClimbGhost,
+    ClimbRecord,
     RideEffort,
     Route,
     RouteCreate,
@@ -216,6 +218,16 @@ def best_ride_effort(auth: AuthContext, since_ms: int) -> RideEffort | None:
     return RideEffort(**{**rows[0], "route_name": rows[0]["route_name"] or "Ruta eliminada"}) if rows else None
 
 
+def climb_leaderboard(auth: AuthContext, cover: str, km: float) -> list[ClimbRecord]:
+    rows = _request(auth, "POST", "rpc/climb_leaderboard", json={"cover": cover, "km": km})
+    return [ClimbRecord(**row) for row in rows]
+
+
+def climb_ghost(auth: AuthContext, cover: str, km: float, activity_id: int) -> ClimbGhost | None:
+    row = _request(auth, "POST", "rpc/climb_ghost", json={"cover": cover, "km": km, "target_activity_id": activity_id})
+    return ClimbGhost(**row) if row else None
+
+
 def create_activity(auth: AuthContext, draft: ActivityCreate) -> Activity:
     result = _request(auth, "POST", "rpc/create_activity", json={"draft": draft.model_dump()})
     detail = get_activity(auth, int(result))
@@ -287,7 +299,7 @@ def _can_manage_import_key(auth: AuthContext) -> bool:
 
 def get_settings(auth: AuthContext) -> AppSettings:
     admin = _can_manage_import_key(auth)
-    columns = "enable_negative_grades,rider_weight_kg,ftp_w,ftp_updated_at,ftp_method,ftp_test_history"
+    columns = "display_name,enable_negative_grades,rider_weight_kg,ftp_w,ftp_updated_at,ftp_method,ftp_test_history"
     columns += ",bike_weight_kg,trainer_difficulty,trainer_max_grade,trainer_descent_limit"
     if admin:
         columns += ",openai_api_key_encrypted"
@@ -297,6 +309,7 @@ def get_settings(auth: AuthContext) -> AppSettings:
     row = rows[0]
     return AppSettings(
         can_manage_import_key=admin,
+        display_name=row.get("display_name") or "",
         openai_api_key_configured=admin and bool(row.get("openai_api_key_encrypted")),
         enable_negative_grades=row["enable_negative_grades"],
         rider_weight_kg=row["rider_weight_kg"],
@@ -333,6 +346,8 @@ def update_settings(auth: AuthContext, settings: AppSettingsUpdate) -> AppSettin
         "ftp_method": settings.ftp_method,
         "ftp_test_history": settings.ftp_test_history,
     }
+    if settings.display_name is not None:
+        payload["display_name"] = settings.display_name
     if settings.clear_openai_api_key or settings.openai_api_key.strip():
         if not _can_manage_import_key(auth):
             raise HTTPException(403, "Solo el administrador puede cambiar la clave de importación.")

@@ -54,7 +54,7 @@ jobs:
           node --check static/app.js
           node --check static/ftms-trainer.js
           node --test tests/*.test.mjs
-          for file in static/lab/*.js; do node --check "$file"; done
+          for file in static/lab/*.js static/lab/engine/*.js; do node --check "$file"; done
 
   deploy:
     needs: test

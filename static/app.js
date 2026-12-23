@@ -1,5 +1,8 @@
 import { simulateSecond, trainerProfile, resistanceGrade, smoothGrade } from "./ride-physics.js";
-import { averageGrade, climbStops, alignClimbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=6";
+import { averageGrade, climbStops, alignClimbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=9";
+import { MAX_GHOSTS, KITS, ghostTrack, standings, rideStep, rideClock, finishSeconds } from "./lab/ghost-track.js?v=2";
+import { TYPICAL_FTP } from "./lab/stance.js?v=1";
+import { fullView, FULL_ICON, EXIT_ICON } from "./lab/fullscreen.js?v=1";
 import { powerZones, estimateFtp, rampExhausted, zoneFor, recentPower, raisesFtp } from "./ftp.js";
 import { FtmsTrainer } from "./ftms-trainer.js";
 
@@ -37,6 +40,9 @@ const state = {
   draft: emptyDraft(),
   message: "",
   training: null,
+  // Leaderboard and chosen ghosts of each climb, by climb id.
+  records: {},
+  ghosts: {},
   trainer: {
     connected: false,
     connecting: false,
@@ -62,6 +68,9 @@ navButtons.forEach((button) => {
     navigateToView(button.dataset.view);
   });
 });
+
+const climbOnScreen = () => state.view === "training" && Boolean(state.selectedRoute?.reconstruction && state.training);
+const fullRide = fullView(() => climbOnScreen() && !state.routeModalOpen && !state.calibration.open, () => render());
 
 await initialize();
 render();
@@ -261,6 +270,7 @@ async function navigateToView(view, personalOpen = false) {
 }
 
 function render() {
+  if (fullRide.on && !climbOnScreen()) fullRide.leave();
   syncScreenLock();
   app.setAttribute("aria-busy", state.busyText ? "true" : "false");
   if (state.config?.config_error) {
@@ -308,7 +318,7 @@ function render() {
   if (state.message) app.insertAdjacentHTML("beforeend", renderToast());
 
   mountRide(app.querySelector("[data-climb-stage]"), state.training, state.selectedRoute?.reconstruction,
-    () => Number(state.trainer.metrics.cadence_rpm) || 0);
+    rideEffort);
   if (state.view === "profile") updateProfileLive();
   bindEvents();
   drawCharts();
@@ -516,15 +526,16 @@ function showAuthError(error) {
   state.authMessage = error?.message || "No se ha podido completar la autenticación.";
 }
 
-function showMessage(message) {
+function showMessage(message, duration = MESSAGE_DURATION_MS) {
   state.message = message;
+  state.messageDuration = duration;
   if (messageTimer) clearTimeout(messageTimer);
   messageTimer = setTimeout(() => {
     state.message = "";
     messageTimer = null;
     if (["settings", "profile"].includes(state.view)) app.querySelector(".toast")?.remove();
     else render();
-  }, MESSAGE_DURATION_MS);
+  }, duration);
 }
 
 function clearMessage() {
@@ -537,7 +548,7 @@ function renderToast() {
   return `
     <div class="toast" role="status" aria-live="polite">
       <span>${escapeHtml(state.message)}</span>
-      <div class="toast-progress" style="--toast-duration: ${MESSAGE_DURATION_MS}ms"></div>
+      <div class="toast-progress" style="--toast-duration: ${state.messageDuration}ms"></div>
     </div>
   `;
 }
@@ -682,6 +693,7 @@ function renderTraining() {
   const connectDisabled = state.trainer.connecting || state.trainer.connected;
   const saveDisabled = t.samples.length ? "" : "disabled";
   let rideStatus = t.activityId ? "Continuando actividad parcial" : "Preparada";
+  if (t.samples.length > (state.resumeActivity?.samples.length ?? 0)) rideStatus = "En pausa";
   if (t.running) rideStatus = paused ? "Pausada" : "En marcha";
   if (t.running && !hasLiveTrainerData()) rideStatus = "Esperando datos del rodillo";
   if (t.ramp === 0) rideStatus = "Pedalea para continuar";
@@ -705,7 +717,7 @@ function renderTraining() {
             <div class="progress-header"><span>${t.km.toFixed(2)} / ${route.distance_km.toFixed(2)} km</span><strong>${progress.toFixed(0)}%</strong></div>
             <div class="progress-track"><div class="progress-fill" style="--progress: ${progress}%"></div></div>
           </div>`}
-          ${route.reconstruction ? renderClimb(route,t,cadence,power) : `
+          ${route.reconstruction ? renderClimb(route, t, cadence, power, rideStatus) : `
             <section class="ride-panel">
               <div class="chart-shell"><canvas class="chart" data-chart="training"></canvas></div>
               <div class="ride-controls">
@@ -721,6 +733,7 @@ function renderTraining() {
           </div>
         </div>
         <aside class="training-side">
+          ${route.reconstruction ? renderRecords(route.reconstruction.climb.id, t) : ""}
           <div class="panel trainer-panel">
             <span class="eyebrow">Conexion FTMS</span>
             <strong>${escapeHtml(state.trainer.status)}</strong>
@@ -919,6 +932,7 @@ function renderProfile() {
           <p>${ftp ? details.filter(Boolean).map(escapeHtml).join(" · ") : "Haz un test o escribe tu FTP si ya lo conoces. Con él se calculan tus zonas."}</p>
         </div>
         <form class="profile-form" novalidate>
+          <label class="profile-name">Nombre público<input type="text" maxlength="24" autocomplete="nickname" name="profile_name" value="${escapeHtml(s.display_name)}" placeholder="Ej. Ana G." /><small>Se ve en los mejores tiempos de cada puerto.</small></label>
           <label>FTP (W)<input type="number" inputmode="numeric" ${ftp ? "required" : ""} min="1" max="999" step="1" name="profile_ftp" value="${ftp || ""}" placeholder="Ej. 220" /></label>
           <label>Peso (kg)<input type="number" inputmode="decimal" required min="20" max="300" step="0.1" name="profile_weight" value="${s.rider_weight_kg}" /></label>
           <button>Guardar</button>
@@ -1279,6 +1293,7 @@ function bindEvents() {
       const climb = climbs.find(c => c.id === button.dataset.climb);
       const reconstruction = await climbProfile(climb);
       state.selectedRoute = { ...climb.stats, name: climb.name, start_altitude_m: reconstruction.points[0][2], reconstruction };
+      loadRecords(climb.id);
       beginTraining();
     }));
   document.querySelector("[data-action='close-route']")?.addEventListener("click", () => {
@@ -1292,6 +1307,18 @@ function bindEvents() {
     render();
   });
   bindClimbPreview();
+  document.querySelectorAll("[data-ghost]").forEach((button) => button.addEventListener("click", () => {
+    toggleGhost(Number(button.dataset.ghost));
+  }));
+  document.querySelector("[data-action='retry-records']")?.addEventListener("click", () => {
+    loadRecords(state.selectedRoute.reconstruction.climb.id);
+    render();
+  });
+  document.querySelector("[data-action='all-records']")?.addEventListener("click", () => {
+    state.allRecords = !state.allRecords;
+    render();
+  });
+  document.querySelector("[data-action='choose-name']")?.addEventListener("click", () => navigateToView("profile"));
   document.querySelectorAll("[data-action='close-route-modal']").forEach((el) => el.addEventListener("click", (event) => {
     if (event.currentTarget.classList.contains("modal-backdrop") && event.target.closest("[data-modal-panel]")) return;
     state.routeModalOpen = false;
@@ -1303,8 +1330,9 @@ function bindEvents() {
     state.activityModalOpen = false;
     render();
   }));
-  document.querySelector("[data-action='toggle-training']")?.addEventListener("click", toggleTraining);
-  document.querySelector("[data-action='connect-trainer']")?.addEventListener("click", connectTrainer);
+  document.querySelectorAll("[data-action='toggle-training']").forEach((el) => el.addEventListener("click", toggleTraining));
+  document.querySelector("[data-action='full-ride']")?.addEventListener("click", () => fullRide.toggle());
+  document.querySelectorAll("[data-action='connect-trainer']").forEach((el) => el.addEventListener("click", connectTrainer));
   document.querySelector("[data-action='disconnect-trainer']")?.addEventListener("click", disconnectTrainer);
   document.querySelector("[data-action='start-calibration']")?.addEventListener("click", openCalibrationModal);
   document.querySelector("[data-action='start-calibration-command']")?.addEventListener("click", startCalibrationCommand);
@@ -1561,7 +1589,7 @@ function beginTraining() {
   window.scrollTo(0, 0);
 }
 
-function renderClimb(route, t, cadence, power) {
+function renderClimb(route, t, cadence, power, rideStatus) {
   const { climb, points } = route.reconstruction;
   const end = (points.length - 1) * 5;
   const m = t.preview ?? t.km * 1000;
@@ -1575,9 +1603,11 @@ function renderClimb(route, t, cadence, power) {
         ${t.zone ? `<div class="ride-badge"><strong>${t.zone.code}</strong><small>${t.zone.label.toUpperCase()}</small></div>` : ""}
       </div>
       <div class="ride-hud">${t.speed.toFixed(1)} km/h · ${cadence} rpm · ${power} W · <span data-alt></span></div>
+      ${fullRide.on ? renderFullRide(t, cadence, power, rideStatus) : `<button class="ride-expand" data-action="full-ride" aria-label="Pantalla completa" title="Pantalla completa (F)">${FULL_ICON}</button>`}
     </div>
+    ${renderGaps(t)}
     <div class="ride-controls">
-      <div><strong data-position></strong><span>${route.distance_km.toFixed(2)} km · +${climb.stats.elevation_gain_m} m</span></div>
+      <div><strong data-position></strong><span class="ride-length">${route.distance_km.toFixed(2)} km · +${climb.stats.elevation_gain_m} m</span><span class="ride-left" data-left></span></div>
       <div class="grade-summary">Pendiente media del puerto <strong>${averageGrade(climb)}</strong></div>
       <div class="ride-profile"><canvas data-chart="training"></canvas>
         <input aria-label="Explorar el puerto en metros" type="range" min="0" max="${end}" step="5" value="${m}" ${t.running?"disabled":""}></div>
@@ -1588,6 +1618,27 @@ function renderClimb(route, t, cadence, power) {
       <button data-return-position hidden>Volver a mi posición</button>
     </div>
   </section>`;
+}
+
+// Figures around the edges of the full screen view, clear of the road and the riders.
+function renderFullRide(t, cadence, power, rideStatus) {
+  const figure = (label, value, unit = "", extra = "") => `<div ${extra}><small>${label}</small><b>${value}${unit && `<i>${unit}</i>`}</b></div>`;
+  const connected = state.trainer.connected || t.running;
+  return `
+    <div class="ride-figures ride-effort">
+      ${figure("POTENCIA", power, "W")}${figure("CADENCIA", cadence, "rpm")}${figure("VELOCIDAD", t.speed.toFixed(1).replace(".", ","), "km/h")}
+    </div>
+    <div class="ride-figures ride-progress">
+      ${figure("TIEMPO", formatSeconds(Math.floor(t.clock)))}${figure("POR SUBIR", "<span data-climb-left></span>", "m")}
+    </div>
+    <div class="ride-top">
+      ${rideStatus === "En marcha" ? "" : `<span class="ride-status" role="status">${escapeHtml(rideStatus)}</span>`}
+      <div class="ride-buttons ${t.running ? "" : "stay"}">
+        ${connected ? `<button data-action="toggle-training">${t.running ? "Pausar" : "Iniciar"}</button>`
+          : `<button data-action="connect-trainer" ${state.trainer.connecting ? "disabled" : ""}>${state.trainer.connecting ? "Conectando..." : "Conectar rodillo"}</button>`}
+        <button data-action="full-ride" aria-label="Salir de pantalla completa" title="Salir de pantalla completa (F o Esc)">${EXIT_ICON}</button>
+      </div>
+    </div>`;
 }
 
 function bindClimbPreview() {
@@ -1610,7 +1661,10 @@ function bindClimbPreview() {
     panel.querySelector("[data-grade]").textContent = point[3].toFixed(1) + "%";
     panel.querySelector("[data-alt]").textContent = Math.round(point[2]) + " m";
     panel.querySelector("[data-position]").textContent = (m/1000).toFixed(2) + (t.preview == null ? " km recorridos" : " km · Vista previa");
-    drawClimbProfile(panel.querySelector(".ride-profile canvas"),points,m);
+    const end = Number(slider.max), rest = panel.querySelector("[data-climb-left]");
+    panel.querySelector("[data-left]").textContent = "Faltan " + ((end - m) / 1000).toFixed(2).replace(".", ",") + " km";
+    if (rest) rest.textContent = Math.max(0, Math.round(points.at(-1)[2] - point[2]));
+    drawClimbProfile(panel.querySelector(".ride-profile canvas"),points,m,ghostMarkers(t));
   }
   slider.oninput = () => {
     if (t.running) return;
@@ -1622,11 +1676,180 @@ function bindClimbPreview() {
   paint(t.preview ?? t.km*1000);
 }
 
+// Extra content: a failure must not get in the way of the ride itself.
+async function loadRecords(id) {
+  const entry = state.records[id] = { ...state.records[id], loading: true, failed: false };
+  try {
+    entry.rows = await api(`/api/climbs/${id}/leaderboard`);
+  } catch {
+    entry.failed = true;
+  }
+  entry.loading = false;
+  if (state.records[id] !== entry) return;
+  if (entry.rows && !state.training?.running) {
+    // A ghost whose time was deleted or beaten by its owner is no longer listed.
+    setGhosts(id, (state.ghosts[id] ?? []).filter((ghost) => entry.rows.some((row) => row.activity_id === ghost.id)));
+  }
+  if (state.view === "training") render();
+}
+
+function setGhosts(id, ghosts) {
+  state.ghosts[id] = ghosts;
+  if (state.training && state.selectedRoute?.reconstruction?.climb.id === id) state.training.ghosts = ghosts;
+}
+
+async function toggleGhost(activityId) {
+  const { climb, points } = state.selectedRoute.reconstruction;
+  const chosen = () => state.ghosts[climb.id] ?? [];
+  const entry = state.records[climb.id];
+  if (chosen().some((ghost) => ghost.id === activityId)) {
+    setGhosts(climb.id, chosen().filter((ghost) => ghost.id !== activityId));
+    render();
+    return;
+  }
+  if (entry.adding || chosen().length >= MAX_GHOSTS) return;
+  const row = entry.rows.find((item) => item.activity_id === activityId);
+  entry.adding = activityId;
+  render();
+  try {
+    const record = await api(`/api/climbs/${climb.id}/ghosts/${activityId}`);
+    const track = ghostTrack(record, (points.length - 1) * 5);
+    const kit = KITS.find((option) => !chosen().some((ghost) => ghost.kit === option));
+    setGhosts(climb.id, [...chosen(), { id: activityId, name: row.is_me ? "Tu récord" : row.name, place: row.place, kit, track }]);
+  } catch (error) {
+    showMessage(error.message);
+  } finally {
+    // The leaderboard may have been reloaded meanwhile.
+    state.records[climb.id].adding = null;
+    render();
+  }
+}
+
+function renderRecords(id, t) {
+  const entry = state.records[id] ?? {};
+  const rows = entry.rows ?? [];
+  const ghosts = t.ghosts ?? [];
+  const full = ghosts.length >= MAX_GHOSTS;
+  const shown = state.allRecords ? rows : rows.filter((row) => row.place <= 10 || row.is_me);
+  const mine = rows.find((row) => row.is_me);
+  let body = "";
+  if (rows.length) {
+    body = `<ol class="record-list">${shown.map((row) => {
+      const ghost = ghosts.find((item) => item.id === row.activity_id);
+      const name = `${escapeHtml(row.name)}${row.is_me ? " <em>Tú</em>" : ""}`;
+      const date = new Date(row.finished_on).toLocaleDateString("es-ES", {
+        timeZone: "UTC", day: "numeric", month: "short", ...(row.finished_on.slice(0, 4) === String(new Date().getFullYear()) ? {} : { year: "2-digit" })
+      });
+      return `<li class="${row.is_me ? "own" : ""}">
+        <b>${row.place}</b>
+        <span><strong>${name}</strong><small><time>${formatTenths(row.seconds)}</time> · ${date}</small></span>
+        <button class="small ghost-toggle" data-ghost="${row.activity_id}" aria-pressed="${Boolean(ghost)}"
+          aria-label="Fantasma de ${escapeHtml(row.name)}" ${ghost ? `style="--kit: ${ghost.kit.jersey}"` : full || entry.adding ? "disabled" : ""}>${
+          entry.adding === row.activity_id ? "Cargando" : "Fantasma"}</button>
+      </li>`;
+    }).join("")}</ol>`;
+    if (rows.some((row) => row.place > 10 && !row.is_me)) {
+      body += `<button class="small" data-action="all-records">${state.allRecords ? "Ver menos" : "Ver todos"}</button>`;
+    }
+  } else if (entry.failed) {
+    body = `<p>No se ha podido cargar la clasificación.</p><button class="small" data-action="retry-records">Reintentar</button>`;
+  } else {
+    body = `<p>${entry.loading ? "Cargando clasificación..." : "Nadie ha completado este puerto todavía. El primer tiempo puede ser el tuyo."}</p>`;
+  }
+  const unnamed = mine && !state.settings.display_name && !t.samples.length;
+  return `
+    <div class="panel records-panel">
+      <div class="panel-heading">
+        <h3>Mejores tiempos</h3>
+        ${rows.length ? `<p>${ghosts.length ? `${ghosts.length} de ${MAX_GHOSTS} fantasmas suben contigo.` : `Elige hasta ${MAX_GHOSTS} fantasmas para subir con ellos.`}</p>` : ""}
+      </div>
+      ${body}
+      ${!t.running && t.samples.length ? "<p>El cronómetro del puerto no se detiene en las pausas.</p>" : ""}
+      ${unnamed ? `<p class="record-name">Los demás te ven como ${escapeHtml(mine.name)}. <button data-action="choose-name">Elegir nombre</button></p>` : ""}
+    </div>
+  `;
+}
+
+function ghostStandings(t) {
+  return t?.ghosts?.length ? standings(t.ghosts, t.clock, t.km * 1000) : [];
+}
+
+function ghostMarkers(t) {
+  if (t.preview != null) return [];
+  return ghostStandings(t).map(({ ghost, distance }) => ({ meters: t.km * 1000 + distance, color: ghost.kit.jersey }));
+}
+
+function formatGap(seconds) {
+  const whole = Math.round(Math.abs(seconds));
+  return whole < 60 ? `${whole} s` : `${formatSeconds(whole)} min`;
+}
+
+function formatTenths(seconds) {
+  const tenths = Math.round(seconds * 10);
+  return `${formatSeconds(Math.floor(tenths / 10))},${tenths % 10}`;
+}
+
+function formatMargin(seconds) {
+  const margin = Math.abs(seconds);
+  return margin < 60 ? `${margin.toFixed(1).replace(".", ",")} s` : formatGap(seconds);
+}
+
+function formatDistance(meters) {
+  const m = Math.abs(meters);
+  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })} km`;
+}
+
+// Everybody in road order, with the time between passing the same point.
+function renderGaps(t) {
+  const riders = ghostStandings(t);
+  if (!riders.length || t.preview != null) return "";
+  const row = ({ ghost, distance, seconds, finished }) => `<li style="--kit: ${ghost.kit.jersey}">
+    <span>${escapeHtml(ghost.name)}</span>
+    <b>${finished ? "En la cima" : formatGap(seconds)}</b>
+    <small>${finished ? formatTenths(ghost.track.seconds) : `${formatDistance(distance)} ${distance > 0 ? "delante" : "detrás"}`}</small></li>`;
+  const split = riders.findIndex(({ distance }) => distance <= 0);
+  const index = split < 0 ? riders.length : split;
+  const list = riders.map(row);
+  list.splice(index, 0, `<li class="me"><span>Tú</span><b>${formatSeconds(Math.floor(t.clock))}</b><small>${index + 1}.º en la carretera</small></li>`);
+  return `<ol class="ride-gaps" aria-label="Diferencias con los fantasmas">${list.join("")}</ol>`;
+}
+
+// Read before the training is discarded: the ghosts were on its clock.
+function finishSummary(route, t) {
+  if (!route.reconstruction || t.km < route.distance_km) return null;
+  const seconds = Math.round(finishSeconds(t.clock, t.samples.at(-1), route.distance_km) * 10) / 10;
+  const rivals = (t.ghosts ?? []).map((ghost) => ({ ghost, margin: ghost.track.seconds - seconds }));
+  const beaten = rivals.filter(({ margin }) => margin > 0);
+  let duel = "";
+  if (rivals.length === 1) {
+    const [{ ghost, margin }] = rivals;
+    const name = ghost.name === "Tu récord" ? "tu récord" : ghost.name;
+    duel = Math.abs(margin) < 0.05 ? ` Empate con ${name}.`
+      : margin > 0 ? ` Has ganado a ${name} por ${formatMargin(margin)}.` : ` Has llegado ${formatMargin(margin)} después de ${name}.`;
+  } else if (rivals.length) duel = ` Has ganado a ${beaten.length} de ${rivals.length} fantasmas.`;
+  return { climb: route.reconstruction.climb, seconds, duel };
+}
+
+async function announceFinish({ climb, seconds, duel }) {
+  let text = `${climb.name} en ${formatTenths(seconds)}.`;
+  try {
+    const rows = await api(`/api/climbs/${climb.id}/leaderboard`);
+    const mine = rows.find((row) => row.is_me);
+    text += Math.abs(mine?.seconds - seconds) < 0.05
+      ? ` Es tu mejor tiempo, ${mine.place}.º en la clasificación.`
+      : mine ? ` Tu mejor tiempo sigue siendo ${formatTenths(mine.seconds)}.` : "";
+  } catch {
+    // The ride is saved. The place in the leaderboard is only a bonus.
+  }
+  showMessage(text + duel, 12000);
+}
+
 function trainingSegment(route, km) {
   return route.reconstruction ? ridingSegment(route, km) : getSegmentAtKm(route.segments, km);
 }
 
 function resetTraining() {
+  const ghosts = state.ghosts[state.selectedRoute?.reconstruction?.climb.id] ?? [];
   if (state.resumeActivity) {
     const activity = state.resumeActivity.activity;
     state.training = {
@@ -1638,16 +1861,19 @@ function resetTraining() {
       speed: 0,
       samples: state.resumeActivity.samples.map(({ id, activity_id, ...sample }) => sample),
       activityId: activity.id,
-      startedAt: activity.started_at
+      startedAt: activity.started_at,
+      clock: rideClock(state.resumeActivity.samples),
+      ghosts
     };
     return;
   }
-  state.training = { running: false, timer: null, elapsed: 0, activeSeconds: 0, km: 0, speed: 0, samples: [], activityId: null, startedAt: null };
+  state.training = { running: false, timer: null, elapsed: 0, activeSeconds: 0, km: 0, speed: 0, samples: [], activityId: null, startedAt: null, clock: 0, ghosts };
 }
 
 function resumeActivity() {
   if (!state.selectedRoute || !state.selectedActivity || state.selectedActivity.activity.status !== "partial") return;
   state.resumeActivity = state.selectedActivity;
+  if (state.selectedRoute.reconstruction) loadRecords(state.selectedRoute.reconstruction.climb.id);
   state.activityModalOpen = false;
   state.training = null;
   setView("training");
@@ -2047,7 +2273,9 @@ function tickTraining() {
     paused
   };
   if (t.ramp === 1) t.ramp = null;
+  const previous = t.samples.at(-1);
   t.samples.push(sample);
+  t.clock += previous ? rideStep(previous.timestamp_ms, sample.timestamp_ms) : 1;
   // Once per sample, not per render: the margin depends on the previous zone.
   t.zone = watts == null ? null : zoneFor(currentFtp(), recentPower(t.samples), t.zone);
   t.elapsed += 1;
@@ -2060,6 +2288,17 @@ function tickTraining() {
   } else {
     render();
   }
+}
+
+// What the 3D rider does with their legs. Without a cadence sensor, watts still turn them.
+function rideEffort() {
+  const { metrics, hasCadence } = state.trainer;
+  const watts = hasFreshPower() ? Math.max(0, metrics.power_w) : 0;
+  const weight = Number(state.settings?.rider_weight_kg) || 75;
+  return {
+    cadence: hasCadence ? Number(metrics.cadence_rpm) || 0 : watts > 0 ? 75 : 0,
+    load: watts / (currentFtp() || TYPICAL_FTP * weight)
+  };
 }
 
 function hasFreshPower() {
@@ -2132,6 +2371,7 @@ async function saveActivity(status) {
       samples: t.samples,
       ...averages
     };
+    const finish = status === "completed" ? finishSummary(route, t) : null;
     const path = t.activityId ? `/api/activities/${t.activityId}` : "/api/activities";
     await api(path, { method: t.activityId ? "PUT" : "POST", body: JSON.stringify(payload) });
     state.training = null;
@@ -2141,6 +2381,10 @@ async function saveActivity(status) {
     state.busyText = "";
     await refresh();
     setView("activities");
+    if (finish) {
+      await announceFinish(finish);
+      render();
+    }
   } catch (error) {
     state.savingActivity = false;
     state.busyText = "";
@@ -2379,9 +2623,12 @@ async function saveProfile(event) {
   const form = event.currentTarget;
   if (!form.reportValidity()) return;
   const ftp = Number(form.elements.profile_ftp.value);
-  const weight = { rider_weight_kg: Number(form.elements.profile_weight.value) };
+  const personal = {
+    display_name: form.elements.profile_name.value,
+    rider_weight_kg: Number(form.elements.profile_weight.value)
+  };
   await withLoading("Guardando perfil...", async () => {
-    if (ftp === currentFtp()) await saveSettingsPayload(weight);
+    if (ftp === currentFtp()) await saveSettingsPayload(personal);
     else {
       await saveFtpResult({
         method: "manual",
@@ -2391,7 +2638,7 @@ async function saveProfile(event) {
         completed_at: new Date().toISOString(),
         reason: "manual",
         sample_count: 0
-      }, weight);
+      }, personal);
       state.profileTest.result = null;
     }
     showMessage("Perfil guardado.");
@@ -2418,6 +2665,7 @@ async function sendTargetPowerToTrainer(powerWatts, force = false) {
 async function saveSettingsPayload(overrides = {}) {
   const s = state.settings;
   const payload = {
+    display_name: s.display_name,
     bike_weight_kg: s.bike_weight_kg,
     trainer_difficulty: s.trainer_difficulty,
     trainer_max_grade: s.trainer_max_grade,
@@ -2516,7 +2764,7 @@ function drawCharts() {
     }
     if (route?.reconstruction) {
       const m = kind === "activity" ? completedKm * 1000 : state.training.preview ?? currentKm * 1000;
-      drawClimbProfile(canvas,route.reconstruction.points,m);
+      drawClimbProfile(canvas,route.reconstruction.points,m,kind === "training" ? ghostMarkers(state.training) : []);
     } else if (route) drawProfile(canvas, route.segments, currentKm, completedKm);
   });
 }

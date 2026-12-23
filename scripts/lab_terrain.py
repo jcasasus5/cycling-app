@@ -79,76 +79,15 @@ def portalet():
 scale = np.array([81200, 111100])
 
 
-def carve(z, transform, path, step, stride):
-    row, col = np.indices(z.shape)
-    x, y = transform * (col * step + 0.5, row * step + 0.5)
-    distance, index = cKDTree(path[:, :2] * scale).query(
-        np.stack([x, y], axis=-1) * scale
-    )
-    # Carve the road corridor to keep the coarser terrain below the asphalt.
-    weight = np.clip((22 - distance) / 12, 0, 1)
-    z += weight * (path[index, 2] - 1.15 - z)
-    # The renderer uses a decimated mesh. Lower triangles intersecting the
-    # asphalt, including the inside of hairpins where a higher road may be nearby.
-    mesh = z[::stride, ::stride]
-    samples = np.arange(0, len(path) - 1, 0.2)
-    xyz = np.column_stack(
-        [np.interp(samples, np.arange(len(path)), a) for a in path.T[:3]]
-    )
-    tangent = np.gradient(xyz[:, :2], axis=0) * scale
-    normal = (
-        tangent[:, ::-1]
-        * [-1, 1]
-        / np.maximum(0.001, np.linalg.norm(tangent, axis=1)[:, None])
-    )
-    for offset in np.arange(-4, 4.1, 0.5):
-        u, v = ~transform * tuple((xyz[:, :2] + normal * offset / scale).T)
-        i, j = (u - 0.5) / (step * stride), (v - 0.5) / (step * stride)
-        a, b = i.astype(int), j.astype(int)
-        dx, dy = i - a, j - b
-        h = (
-            mesh[b, a] * (1 - np.maximum(dx, dy))
-            + mesh[b + 1, a + 1] * np.minimum(dx, dy)
-            + mesh[b, a + 1] * np.maximum(dx - dy, 0)
-            + mesh[b + 1, a] * np.maximum(dy - dx, 0)
-        )
-        cut = np.maximum(0, h - xyz[:, 2] + 0.35)
-        correction = np.zeros_like(mesh)
-        for di, dj in [(0, 0), (1, 0), (0, 1), (1, 1)]:
-            np.maximum.at(correction, (b + dj, a + di), cut)
-        mesh -= correction
-
-    return np.rint(z * 10).astype("<i2")
-
-
 def terrain(path, fr):
     if fr:
         transform = rasterio.transform.from_bounds(-0.46, 42.79, -0.36, 43, 2048, 4096)
         raw = np.fromfile(src / "dem", "<f4").reshape(4096, 2048)
-        carve(raw[::4, ::4].astype(float), transform, path, 4, 1).tofile(
-            lab / "assets/portalet-terrain.bin"
-        )
-        # Copernicus GLO-30, including the Spanish side of the border.
-        lat, lon = np.mgrid[43.09:42.69:400j, -0.61:-0.21:360j]
-        ridge = np.zeros(lat.shape)
-        for y in [42, 43]:
-            mask = lat.astype(int) == y
-            with rasterio.open(src / f"{y}.tif") as ds:
-                a, b = ~ds.transform * (lon[mask], lat[mask])
-                ridge[mask] = map_coordinates(
-                    ds.read(1), [b - 0.5, a - 0.5], order=1, mode="nearest"
-                )
-        ridge.astype("<i2").tofile(lab / "assets/portalet-ridges.bin")
         (lab / "assets/portalet-ortho.jpg").write_bytes((src / "ortho").read_bytes())
     else:
         with rasterio.open("/tmp/ang.tif") as dem:
             raw = dem.read(1)
             transform = dem.transform
-            carve(raw[::2, ::2].astype(float), transform, path, 2, 2).tofile(
-                lab / "assets/terrain.bin"
-            )
-        with rasterio.open("/tmp/hill.tif") as hills:
-            hills.read(1)[::6, ::6].astype("<i2").tofile(lab / "assets/ridges.bin")
 
     def sample(xy):
         a, b = ~transform * tuple(xy.T)
@@ -299,32 +238,8 @@ def climb(name, fr, automatic=False):
         steps[grade.argmax()],
     )
     save(name + ".json", path.tolist())
-    nx, ny = (384, 1024) if name == "navacerrada" else (768, 512) if fr else (512, 512)
-    transform = rasterio.transform.from_bounds(w, s, e, t, nx, ny)
-    j, i = np.indices((ny, nx))
-    coords = np.stack(transform * (i + 0.5, j + 0.5), axis=-1)
-    mesh = sample(coords.reshape(-1, 2)).reshape(ny, nx)
-    carve(mesh, transform, path, 1, 1).tofile(lab / f"assets/{name}-terrain.bin")
-    lat, lon = np.mgrid[t + 0.12 : s - 0.12 : 400j, w - 0.12 : e + 0.12 : 360j]
-    ridge = np.zeros(lat.shape)
-    if automatic and fr:
-        for tile in cols.glob("*_*.tif"):
-            with rasterio.open(tile) as ds:
-                a, b = ~ds.transform * (lon, lat)
-                mask = (a >= 0) & (b >= 0) & (a < ds.width) & (b < ds.height)
-                ridge[mask] = map_coordinates(
-                    ds.read(1), [b[mask] - 0.5, a[mask] - 0.5], order=1, mode="nearest"
-                )
-    for year in ([] if automatic else [42, 43]) if fr else [0]:
-        mask = lat.astype(int) == year if fr else np.ones_like(lat, bool)
-        with rasterio.open(src / f"{year}.tif" if fr else source("hill")) as ds:
-            a, b = ~ds.transform * (lon[mask], lat[mask])
-            ridge[mask] = map_coordinates(
-                ds.read(1), [b - 0.5, a - 0.5], order=1, mode="nearest"
-            )
-    ridge.astype("<i2").tofile(lab / f"assets/{name}-ridges.bin")
     (lab / f"assets/{name}-ortho.jpg").write_bytes(source("jpg").read_bytes())
-    return path, width, level, sample, canopy, [w, t, e - w, t - s, nx, ny, 1, 1]
+    return path, width, level, sample, canopy, [w, t, e - w, t - s]
 
 
 def scenery(name, country=None):

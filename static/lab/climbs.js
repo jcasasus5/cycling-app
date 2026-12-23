@@ -1,4 +1,6 @@
 import catalog from "./catalog.json" with { type: "json" };
+import { Playhead } from "./ghost-track.js?v=2";
+import { Legs, Stance } from "./stance.js?v=1";
 export const climbs = catalog;
 
 export function climbStops(climb, points) {
@@ -60,7 +62,8 @@ export async function climbProfile(climb) {
   return { points, climb };
 }
 
-export function drawClimbProfile(chart, points, m) {
+// `others` marks more riders on the profile: [{ meters, color }].
+export function drawClimbProfile(chart, points, m, others = []) {
   const ctx = chart.getContext("2d"),
     end = (points.length - 1) * 5;
   const heights = points.map((p) => p[2]),
@@ -84,7 +87,20 @@ export function drawClimbProfile(chart, points, m) {
       h,
     );
   });
-  ctx.fillStyle = "#123e37";
+  const ink = globalThis.getComputedStyle?.(chart).getPropertyValue("--chart-ink") || "#123e37";
+  for (const { meters, color } of others) {
+    const x = Math.max(9, Math.min(w - 9, profileFraction(meters, end) * w));
+    ctx.fillStyle = ink;
+    ctx.fillRect(x - 1, 18, 2, h);
+    ctx.beginPath();
+    ctx.arc(x, 11, 9, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, 11, 6.5, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.fillStyle = ink;
   ctx.fillRect(profileFraction(m, end) * w - 2.5, 0, 5, h);
 }
 export function ridingSegment(route, km) {
@@ -100,16 +116,13 @@ export function ridingSegment(route, km) {
 }
 
 // Preserve the WebGL context across one-second UI refreshes.
-let ride;
-export function mountRide(slot, training, profile, cadence) {
+let ride, recoveries = 0;
+// effort() gives the live { cadence, load }, with the power as a share of the FTP.
+export function mountRide(slot, training, profile, effort) {
   if (ride && (!slot || ride.training !== training)) {
     cancelAnimationFrame(ride.frame);
     ride.observer?.disconnect();
-    ride.host
-      .querySelector("canvas")
-      ?.getContext("webgl2")
-      ?.getExtension("WEBGL_lose_context")
-      ?.loseContext();
+    ride.draw?.dispose();
     ride = null;
   }
   if (!slot) return;
@@ -127,8 +140,8 @@ export function mountRide(slot, training, profile, cadence) {
       host.textContent =
         "3D no disponible. Puedes seguir entrenando con el perfil.";
   }
-  import("./alpine.js?v=7")
-    .then(async ({ scene }) => {
+  import("./alpine.js?v=10")
+    .then(async ({ scene, LOST }) => {
       if (ride !== current) return;
       const weather = {
         get value() {
@@ -141,12 +154,16 @@ export function mountRide(slot, training, profile, cadence) {
         profile.climb,
         weather,
       );
-      if (ride !== current) return;
+      if (ride !== current) return draw.dispose();
+      current.draw = draw;
       host.firstChild.remove();
-      let phase = 0,
-        last = performance.now(),
+      const legs = new Legs(), stance = new Stance();
+      let last = performance.now(),
         meters = training.km * 1000,
         dirty = true,
+        ghosts,
+        view,
+        clock = training.clock,
         light;
       current.observer = new ResizeObserver(() => (dirty = true));
       current.observer.observe(host);
@@ -159,24 +176,42 @@ export function mountRide(slot, training, profile, cadence) {
           light = weather.value;
           dirty = true;
         }
-        const next = training.running
-          ? Math.min(
-              target,
-              meters +
-                Math.max(training.speed / 3.6, (target - meters) * 2) * dt,
-            )
-          : target;
-        if (dirty || next !== meters) {
-          if (training.running && next !== meters)
-            phase += (dt * cadence() * Math.PI) / 30;
+        // Looking around the climb isn't riding it, so the ghosts stay out.
+        const riding = training.preview == null ? training.ghosts : null;
+        if (ghosts !== riding) {
+          ghosts = riding;
+          dirty = true;
+        }
+        // The rider and the ghosts move on one continuous clock.
+        let next = target;
+        const before = clock;
+        if (training.running) view ??= new Playhead(training.clock, meters, now);
+        // On a pause, finish the second still being shown instead of skipping it.
+        else if (training.preview != null || clock >= training.clock) view = null;
+        if (view) {
+          view.push(training.clock, target, now);
+          ({ clock, meters: next } = view.at(now));
+        } else clock = training.clock;
+        if (dirty || next !== meters || (ghosts?.length && clock !== before)) {
+          if (view) {
+            const { cadence, load } = next !== meters ? effort() : { cadence: 0, load: 0 };
+            legs.update(dt, cadence);
+            stance.update(dt, { cadence, load, slope: profile.points[Math.min(profile.points.length - 1, Math.round(next / 5))][3] / 100 });
+          }
           meters = next;
           try {
-            draw(meters, phase);
-          } catch {
-            fallback();
+            // True while the scenery around a new position is still arriving.
+            dirty = draw(meters, legs.phase, ghosts?.length ? { ghosts, clock } : null, { stand: stance.standing, effort: stance.load });
+          } catch (error) {
+            // Phones take the graphics away from pages in the background.
+            if (error.message === LOST && host.parentElement && recoveries++ < 3) {
+              const parent = host.parentElement;
+              host.remove();
+              mountRide(null);
+              mountRide(parent, training, profile, effort);
+            } else fallback();
             return;
           }
-          dirty = false;
         }
         current.frame = requestAnimationFrame(frame);
       }

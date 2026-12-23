@@ -59,6 +59,11 @@ Cada fabricante puede presentar una secuencia distinta. Si el rodillo no anuncia
 - Historial de actividades con distancia, desnivel, potencia, cadencia y velocidad.
 - Conexion OAuth por usuario con Strava y subida automatica de actividades completadas como `VirtualRide`.
 - Perfil con FTP, peso, zonas de potencia y evolucion. Incluye un ramp test y un test de 20 minutos guiados.
+- Mejores tiempos de cada puerto 3D, con el mejor de cada usuario. El cronometro va de la salida a la cima, incluidas las pausas. Solo cuentan subidas completas, con potencia y posteriores al 22-12-2026.
+- Vista 3D a pantalla completa con el boton de la escena o la tecla F. Los datos van en los bordes y los botones se ocultan al pedalear.
+- Hasta 5 fantasmas de esa clasificacion suben contigo en la vista 3D con la velocidad que llevaron en cada punto.
+- El ciclista 3D se pone de pie al superar el 120 % de tu FTP (sin FTP, 2,8 W/kg por tu peso). En rampas del 12 % basta un 107 %, y algo menos si la cadencia baja de 60 rpm. Se sienta cuando aflojas o dejas de pedalear. Los fantasmas no comparten su potencia: se levantan donde subieron mas fuerte que su propia media, segun velocidad y pendiente.
+- Nombre publico opcional en Perfil. Sin el, los demas ven un seudonimo; nunca el email.
 - Zona de potencia en vivo durante la ruta, con la media de los ultimos 10 segundos.
 - Aviso cuando una actividad de los ultimos 90 dias demuestra un FTP mayor (media de 60 minutos o 95% de la de 20). Tu decides si usarlo.
 - Ajustes de pendientes negativas y peso del ciclista.
@@ -130,8 +135,28 @@ uv run scripts/puertos.py aprobar canencia
 - La cobertura depende de los servicios cartográficos de España peninsular y Francia continental. Elige puntos dentro de un solo país. Los nombres se resuelven con Nominatim y se utiliza la primera coincidencia. El trazado de carretera de OSRM puede incluir accesos urbanos o vías inadecuadas para ciclismo. Comprueba las calles, los extremos y las pendientes antes de aprobar.
 - Para precisar el trazado usa `--via` tantas veces como necesites. También puedes indicar coordenadas en orden longitud,latitud. Para valores negativos usa `--via=-3.76,40.82` o separa las opciones de los tres argumentos con `--`. Por ejemplo, `uv run scripts/puertos.py generar --id canencia-sur --desde Miraflores -- Canencia -3.76672,40.81375 -3.76379,40.86888`.
 - El borrador, la portada, el origen de la ruta y las descargas se conservan en `data/puertos/<id>/`, fuera de Git. Repite el comando para reutilizar las descargas. Para cambiar el trazado usa otro `--id`. Evita los lotes masivos con los servicios públicos.
-- Aprobar añade los seis archivos del puerto a `static/lab/` y actualiza `catalog.json`, compartido por la web y la API. No modifica la base de datos. Para hacerlo público se debe desplegar el cambio con el flujo habitual. Los usuarios de la web solo ven los recorridos publicados.
+- Aprobar añade los ocho archivos del puerto a `static/lab/` y actualiza `catalog.json`, compartido por la web y la API. No modifica la base de datos. Para hacerlo público se debe desplegar el cambio con el flujo habitual. Los usuarios de la web solo ven los recorridos publicados.
 - [Fuentes y precisión de los modelos](static/lab/sources/geography.md).
+
+### Paisaje
+
+El paisaje se genera en una segunda fase que no modifica la altimetría ni las pendientes. Se puede repetir sin volver a trazar la carretera. Reutiliza las descargas de `data/puertos/`:
+
+```sh
+uv run scripts/puertos.py paisaje angliru soulor
+```
+
+`scripts/paisaje.py` calcula el relieve a 10 m, los márgenes de la carretera cada 2,5 m, la sombra de las montañas por la mañana y por la tarde, el bosque y el horizonte. `scripts/materiales.py` reconstruye lo que comparten todos los puertos: árboles, texturas del suelo y cielos. `scripts/ciclista.py` genera el cuerpo del ciclista.
+
+El motor está en `static/lab/alpine.js` y `static/lab/engine/`. Funciona sin compilación con la copia local de three.js:
+
+- `light.js`: sol, cielo, niebla, sombras y tono de todos los materiales.
+- `land.js` y `ground.js`: trazado, relieve, márgenes, asfalto y montañas lejanas.
+- `flora.js` y `grass.js`: árboles, arbustos y hierba.
+- `build.js` y `town.js`: protecciones, carteles, túneles, galerías, puentes y edificios.
+- `../rider.js`, `../body.js` y `../stance.js`: ciclista y bicicleta, su cuerpo y cuándo se pone de pie.
+- `../ghosts.js` y `../ghost-track.js`: fantasmas de la clasificación, con su sitio en la carretera, nombre y ritmo grabado.
+- `stream.js` y `quality.js`: construcción por tramos y ajuste automático de la calidad si el equipo no mantiene la fluidez.
 
 ## Puertos 3D y rutas personales
 

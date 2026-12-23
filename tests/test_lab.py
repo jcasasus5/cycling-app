@@ -21,10 +21,13 @@ def test_public_3d_demo():
 def test_3d_assets():
     client = TestClient(app)
     base = "/static/lab/"
-    for name in ("alpine.js", "rider.js", "assets/sky.jpg",
-                 "assets/aerial_asphalt_01.jpg", "assets/aerial_grass_rock.jpg"):
+    for name in ("alpine.js", "rider.js", "body.js", "stance.js", "assets/cyclist.bin", "assets/ground.webp", "assets/sky-morning.jpg",
+                 "assets/sky-evening.jpg", "assets/sky-mist.jpg", "flora/flora.json",
+                 "flora/trees-far.webp", "flora/bush-far.webp",
+                 *[f"engine/{m}.js" for m in ("build", "flora", "grass", "ground", "land",
+                                              "light", "quality", "stream", "town")],
+                 *[f"flora/{k}.webp" for k in ("pine", "fir", "leaf", "oak")]):
         assert client.get(base + name).status_code == 200
-    assert len(client.get(base + "assets/terrain.bin").content) == 888 * 555 * 2
 
 
 def test_demo_replaces_lab_and_video():
@@ -35,14 +38,19 @@ def test_demo_replaces_lab_and_video():
         assert client.get(path).status_code == 404
 
 
-def test_angliru_mountain_assets():
+def test_landscape_files():
     client = TestClient(app)
-    base = "/static/lab/assets/"
-    assert len(client.get(base + "ridges.bin").content) == 185 * 296 * 2
-    for name in ("angliru-pnoa.jpg", "rock_face_03.jpg"):
-        response = client.get(base + name)
-        assert response.headers["content-type"] == "image/jpeg"
-        assert response.content.startswith(b"\xff\xd8")
+    base = "/static/lab/"
+    for climb in client.get(base + "catalog.json").json():
+        key = climb["id"]
+        assert client.get(f"{base}assets/{key}-relief.bin").content[:2] == b"\x1f\x8b"
+        for suffix in ("light", "cover"):
+            assert client.get(f"{base}assets/{key}-{suffix}.webp").content[8:12] == b"WEBP"
+        photo = "angliru-pnoa" if key == "angliru" else key + "-ortho"
+        for name in (photo, key + "-horizon", key + "-preview"):
+            response = client.get(f"{base}assets/{name}.jpg")
+            assert response.headers["content-type"] == "image/jpeg"
+            assert response.content.startswith(b"\xff\xd8")
 
 
 def test_portalet_and_mapped_scenery():
@@ -54,8 +62,6 @@ def test_portalet_and_mapped_scenery():
     assert 1290 < sum(max(0, b[2]-a[2]) for a, b in zip(points, points[1:])) < 1320
     assert all(-.46 < x < -.36 and 42.79 < y < 43 and -7 < grade < 12
                for x, y, _, grade in points)
-    assert len(client.get(base + "assets/portalet-terrain.bin").content) == 512*1024*2
-    assert len(client.get(base + "assets/portalet-ridges.bin").content) == 360*400*2
     for route, count in (("angliru", 2457), ("portalet", len(points))):
         scene = client.get(base + route + "-scene.json").json()
         rows = scene["rows"]
@@ -83,9 +89,6 @@ def test_personal_3d_routes():
         const {points}=profile;
         const scene=JSON.parse(readFileSync(c.id+'-scene.json'));
         assert.equal(points.length,scene.rows.length);
-        if(scene.grid) assert.equal(readFileSync('assets/'+c.id+'-terrain.bin').length,2*scene.grid[4]*scene.grid[5]);
-        if(scene.grid) assert.equal(readFileSync('assets/'+c.id+'-ridges.bin').length,360*400*2);
-        for(const suffix of [c.id==='angliru'?'pnoa':'ortho','preview'])assert.equal(readFileSync('assets/'+c.id+'-'+suffix+'.jpg')[0],255);
         assert.equal(climbFor({name:c.name,is_owner:true}),undefined);
         assert.equal(climbFor({original_image_path:'/static/lab/assets/'+c.id+'-preview.jpg'}),c);
         assert.equal(c.stats.distance_km,(points.length-1)/200);
@@ -100,6 +103,104 @@ def test_personal_3d_routes():
       for(const name of ['Morcuera desde Rascafría','Navacerrada desde La Granja','Marie Blanque desde Bielle','Otro puerto']){
         assert.equal(climbFor({name,is_owner:true}),undefined);
       }
+    """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
+
+
+def test_landscape_geometry():
+    """The verge starts at the asphalt, stays on the ground and the valley never covers the road."""
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(["node", "--input-type=module", "-e", """
+      import assert from 'node:assert/strict';
+      import {readFileSync} from 'node:fs';
+      import {route, land} from './engine/land.js';
+      import {ribbon, CHUNK} from './engine/ground.js';
+      import {plant} from './engine/flora.js';
+      const read = f => readFileSync(f);
+      global.fetch = async url => ({ok: true, arrayBuffer: async () => { const b = read(url); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); }});
+      const climbs = JSON.parse(read('catalog.json'));
+      await Promise.all(climbs.map(async ({id}) => {
+        const points = JSON.parse(read(id + '.json')), scene = JSON.parse(read(id + '-scene.json'));
+        assert.equal(scene.grid.length, 6, id);
+        const path = route(points, scene.rows), ground = await land('./', id, path, scene);
+        // The curve goes through every point of the public altimetry.
+        for (let i = 0; i < points.length; i += 97) assert.ok(Math.abs(path.at(i * 5)[1] - points[i][2]) < 1e-9);
+        let above = 0, count = 0;
+        for (let m = 0; m < path.end; m += 7) {
+          // Next to bridges and tunnels the ground leaves the road on purpose.
+          const row = Math.floor(m / 5);
+          if (scene.rows.slice(Math.max(0, row - 1), row + 3).some(r => r[1])) continue;
+          const p = path.at(m), r = path.right(m);
+          assert.ok(Math.abs(Math.hypot(...r) - 1) < 1e-9);
+          for (const x of [-0.8, 0, 0.8]) {
+            const w = x * path.half(m);
+            count++;
+            if (ground.valley(p[0] + r[0] * w, p[2] + r[1] * w) > p[1]) above++;
+          }
+          for (const side of [-1, 1]) {
+            assert.ok(ground.reach(m, side) > 0, id);
+            assert.ok(Math.abs(ground.section(m, side, 0)) < 0.35, id + ' ' + m);
+          }
+        }
+        assert.ok(above / count < 0.004, id + ' valley over the road: ' + above + '/' + count);
+        for (const start of [-CHUNK, 0, Math.floor(path.end / 2 / CHUNK) * CHUNK, Math.floor(path.end / CHUNK) * CHUNK]) {
+          const {position, normal, road} = ribbon(ground, path, start);
+          for (const list of [position, normal, road]) assert.ok(list.every(Number.isFinite), id);
+        }
+        // Same forest in every session, never on the asphalt.
+        const cover = {width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(120)};
+        const [x, , z] = path.at(path.end / 2), a = plant(ground, scene.biome, cover, x - 40, z - 40, 80);
+        assert.deepEqual(a.all, plant(ground, scene.biome, cover, x - 40, z - 40, 80).all);
+        assert.ok(a.all.length > 0 && a.all.every(Number.isFinite));
+        for (let i = 0; i < a.all.length; i += 8) assert.ok(ground.ground(a.all[i], a.all[i + 2]).edge > 2, id);
+      }));
+    """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
+
+
+def test_quality_adapts_to_slow_machines_only():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(["node", "--input-type=module", "-e", """
+      import assert from 'node:assert/strict';
+      import {governor} from './engine/quality.js';
+      function run(cost, seconds) {
+        let scale = 1, now = 1000, changes = 0;
+        const g = governor(s => { scale = s; changes++; });
+        for (const end = now + seconds * 1000; now < end;) { now += cost(scale); g.tick(now); }
+        return {level: g.level, changes};
+      }
+      assert.deepEqual(run(() => 16.7, 60), {level: 0, changes: 0});
+      // Limited by pixels: goes down until it is fluid and settles.
+      const slow = run(s => Math.max(16.7, 30 * s * s), 120);
+      assert.ok(slow.level > 0 && slow.level < 4 && slow.changes < 8, JSON.stringify(slow));
+      assert.deepEqual(run(() => 20, 60), {level: 0, changes: 0}); // 50 Hz
+      // A 30 Hz screen gains nothing from less detail.
+      assert.equal(run(() => 33.3, 60).level, 0);
+    """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
+
+
+def test_scenery_near_a_new_position_is_built_first():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(["node", "--input-type=module", "-e", """
+      import assert from 'node:assert/strict';
+      import {scheduler, stream} from './engine/stream.js';
+      const tasks = scheduler(), cells = Array.from({length: 200}, (_, i) => ({x: i * 100, z: 0}));
+      const built = [], s = stream(tasks, {cells, radius: 1000, build: c => built.push(c.x), drop() {}});
+      const move = (x, urgent) => { built.length = 0; s.update(x, 0); tasks.sort(); return tasks.run(0, urgent); };
+      // Only what surrounds the rider is urgent; the rest is left for the next frames.
+      assert.equal(move(0, 250), 8);
+      assert.deepEqual(built, [0, 100, 200]);
+      // Work queued for a place already left behind is dropped.
+      move(10000, 250);
+      assert.deepEqual(built.toSorted((a, b) => a - b), [9800, 9900, 10000, 10100, 10200]);
+      while (tasks.run(5));
+      assert.equal(s.live.size, 21);
+      s.clear();
+      assert.equal(s.live.size, 0);
     """], cwd=Path(__file__).resolve().parents[1] / "static/lab", check=True)
 
 

@@ -15,6 +15,8 @@ from app.models import (
     ActivitySample,
     AppSettings,
     AppSettingsUpdate,
+    ClimbGhost,
+    ClimbRecord,
     RideEffort,
     Route,
     RouteCreate,
@@ -429,6 +431,8 @@ def update_settings(settings: AppSettingsUpdate | AppSettings) -> AppSettings:
         **settings.model_dump(exclude={"clear_openai_api_key", "openai_api_key_configured", "can_manage_import_key"}),
         "openai_api_key": api_key,
     }
+    if values["display_name"] is None:
+        del values["display_name"]
     with connect() as conn:
         for key, value in values.items():
             conn.execute(
@@ -508,6 +512,86 @@ def best_ride_effort(since_ms: int) -> RideEffort | None:
             (since_ms,),
         ).fetchone()
     return RideEffort(**dict(row)) if row else None
+
+
+# Rides before this date advanced at the trainer's wheel speed, not by power,
+# weight and gradient, so their times can't be compared with later ones.
+CLIMB_RECORDS_SINCE = "2026-12-22T11:30"
+
+
+def climb_clock(rows: list[sqlite3.Row], end_km: float) -> tuple[list[float], float]:
+    """Start time of every sample and time at the summit, in seconds.
+
+    Keep in step with climb_bests in supabase/migrations and with rideClock and
+    finishSeconds in static/lab/ghost-track.js.
+    """
+    times: list[float] = []
+    clock = 0.0
+    for previous, row in zip([None, *rows], rows):
+        gap = row["timestamp_ms"] - previous["timestamp_ms"] if previous else 0
+        clock += gap / 1000 if gap > 1500 else 1
+        times.append(clock - 1)
+    last = rows[-1]
+    part = (end_km - last["km"]) * 3600 / last["speed_kph"] if last["speed_kph"] > 0 else 1
+    return times, clock - 1 + min(1, max(0, part))
+
+
+def _best_climb(cover: str, km: float) -> tuple[sqlite3.Row, list[sqlite3.Row], list[float], float] | None:
+    # Local mode has a single rider.
+    best = None
+    with connect() as conn:
+        rides = conn.execute(
+            """
+            SELECT a.id, a.ended_at, r.distance_km
+            FROM routes r JOIN activities a ON a.route_id = r.id
+            WHERE r.original_image_path = ? AND a.status = 'completed' AND a.avg_power_w > 0
+              AND a.started_at >= ? AND r.distance_km >= ? - 0.0005 AND a.distance_km >= r.distance_km - 0.0005
+            ORDER BY a.ended_at, a.id
+            """,
+            (cover, CLIMB_RECORDS_SINCE, km),
+        ).fetchall()
+        for ride in rides:
+            rows = conn.execute(
+                "SELECT timestamp_ms, km, speed_kph, cadence_rpm FROM activity_samples"
+                " WHERE activity_id = ? ORDER BY timestamp_ms, id",
+                (ride["id"],),
+            ).fetchall()
+            if not rows:
+                continue
+            times, seconds = climb_clock(rows, ride["distance_km"])
+            if best is None or round(seconds, 1) < round(best[3], 1):
+                best = (ride, rows, times, seconds)
+    return best
+
+
+def climb_leaderboard(cover: str, km: float) -> list[ClimbRecord]:
+    best = _best_climb(cover, km)
+    if best is None:
+        return []
+    ride, _, _, seconds = best
+    return [
+        ClimbRecord(
+            place=1,
+            activity_id=ride["id"],
+            name=get_settings().display_name or "Ciclista",
+            is_me=True,
+            seconds=round(seconds, 1),
+            finished_on=ride["ended_at"][:10],
+        )
+    ]
+
+
+def climb_ghost(cover: str, km: float, activity_id: int) -> ClimbGhost | None:
+    best = _best_climb(cover, km)
+    if best is None or best[0]["id"] != activity_id:
+        return None
+    _, rows, times, seconds = best
+    return ClimbGhost(
+        seconds=round(seconds, 1),
+        times=[round(value, 1) for value in times],
+        meters=[round(row["km"] * 1000, 1) for row in rows],
+        cadence=[row["cadence_rpm"] for row in rows],
+    )
 
 
 def delete_activity(activity_id: int) -> None:

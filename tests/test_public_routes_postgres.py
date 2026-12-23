@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 
-@pytest.mark.parametrize("script", ["public_routes.sql", "best_ride_effort.sql"])
+@pytest.mark.parametrize("script", ["public_routes.sql", "best_ride_effort.sql", "climb_records.sql"])
 def test_permissions_in_disposable_postgres(script):
     container = os.getenv("CYCLING_TEST_POSTGRES_CONTAINER")
     if not container:
