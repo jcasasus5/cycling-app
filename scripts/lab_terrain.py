@@ -141,58 +141,35 @@ boxes = dict(
     aubisque=(-0.45, 42.94, -0.31, 43.01),
     blanque=(-0.63, 43.04, -0.49, 43.11),
 )
-# OSRM leaves some villages through side streets with impossible turns. These starts
-# (OpenStreetMap vertices) follow the road of the climb up to the last point, already
-# on the route. The first one is placed so that the length doesn't change: records and
-# ghosts depend on it.
-starts = dict(
-    # Straight across the junction of Calle del Norte and the M-611.
-    morcuera=[
-        [-3.7666314, 40.8144839],
-        [-3.766938, 40.814266],
-        [-3.768167, 40.813495],
-        [-3.768433, 40.813328],
-        [-3.769222, 40.812803],
-    ],
-    # M-637 instead of Calle Santo Tomás.
-    navafria=[
-        [-3.7923735, 40.9498041],
-        [-3.7924787, 40.9497931],
-        [-3.7925559, 40.9497987],
-        [-3.7926708, 40.9498123],
-        [-3.7928339, 40.9498393],
-        [-3.7929745, 40.9498744],
-        [-3.7931157, 40.9499272],
-        [-3.7933131, 40.9500239],
-        [-3.7933986, 40.9500715],
-        [-3.7934852, 40.9501301],
-        [-3.79354, 40.950178],
-    ],
-    # M-629 instead of the streets of the old town.
-    canencia=[
-        [-3.7698515, 40.8146138],
-        [-3.7698376, 40.8146548],
-        [-3.7697816, 40.8147463],
-        [-3.7697275, 40.8148031],
-        [-3.7696467, 40.8148582],
-        [-3.7694596, 40.8149463],
-        [-3.769101, 40.8150861],
-        [-3.7689844, 40.815129],
-        [-3.7683199, 40.815325],
-        [-3.7679519, 40.8154336],
-        [-3.7672492, 40.8156435],
-        [-3.7667601, 40.8157759],
-        [-3.7655117, 40.8160809],
-        [-3.7648712, 40.816246],
-        [-3.7647995, 40.8162682],
-        [-3.7643147, 40.8164495],
-        [-3.7642086, 40.8164968],
-        [-3.7641029, 40.8165511],
-        [-3.7640286, 40.8166074],
-        [-3.763962, 40.816676],
-    ],
-)
+# Village corners that OSRM draws as right angles: metres from the start to soften, and
+# how much (standard deviation in metres).
+corners = dict(morcuera=(300, 9), navafria=(170, 14), canencia=(440, 11))
 cols = Path("/tmp/cols")
+
+
+def soften(line, reach, sigma):
+    """Round the corners of the first metres of a route without changing its length.
+
+    Rounding shortens the road, so the start moves back by the metres saved: records
+    and ghosts depend on the position of every later point.
+    """
+    size = [84270, 111132]
+    p = np.array(line) * size
+    dist = np.r_[0, np.linalg.norm(np.diff(p, axis=0), axis=1).cumsum()]
+    m = np.arange(0, reach + 1.0)
+    out = np.column_stack([np.interp(m, dist, v) for v in p.T])
+    back = (out[0] - out[5]) / 5
+    # Fade to the original road at the end of the stretch.
+    keep = np.clip((reach - m) / (3 * sigma), 0, 1)[:, None]
+    ahead = np.column_stack([np.interp(m[-1] + np.arange(1, 81), dist, v) for v in p.T])
+    before = out[0] + back * np.arange(80, 0, -1)[:, None]
+    smooth = gaussian_filter1d(np.vstack([before, out, ahead]), sigma, axis=0)
+    smooth = smooth[80 : 80 + len(m)] * keep + out * (1 - keep)
+    saved = reach - np.linalg.norm(np.diff(smooth, axis=0), axis=1).sum()
+    first = smooth[0] + back * saved
+    rest = p[dist > reach]
+    print("Esquinas suavizadas: la salida retrocede", round(saved, 1), "m")
+    return (np.vstack([first, smooth, rest]) / size).tolist()
 
 
 def climb(name, fr, automatic=False):
@@ -230,9 +207,8 @@ def climb(name, fr, automatic=False):
     line = route["geometry"]["coordinates"]
     if name == "navacerrada" and not automatic:
         line = line[line.index([-4.005816, 40.640592]) :]
-    if name in starts:
-        *first, joint = starts[name]
-        line = [*first, *line[line.index(joint) :]]
+    if name in corners:
+        line = soften(line, *corners[name])
     x, y = np.array(line).T
     dist = np.r_[0, Geod(ellps="WGS84").inv(x[:-1], y[:-1], x[1:], y[1:])[2].cumsum()]
     steps = np.arange(0, dist[-1], 5)
