@@ -117,9 +117,9 @@
     "id": "blanque",
     "stats": {
       "distance_km": 9.435,
-      "elevation_gain_m": 721,
+      "elevation_gain_m": 722,
       "end_altitude_m": 1037.03,
-      "avg_grade_percent": 7.59,
+      "avg_grade_percent": 7.6,
       "max_grade_percent": 14.6
     },
     "name": "Marie Blanque",

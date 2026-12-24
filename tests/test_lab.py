@@ -77,11 +77,12 @@ def test_village_corners_are_round():
 
     client = TestClient(app)
     # Climb records and ghosts depend on the length.
-    for key, count in (("morcuera", 1874), ("navafria", 2295), ("canencia", 1515)):
+    for key, count, start in (("morcuera", 1874, 0), ("navafria", 2295, 0), ("canencia", 1515, 0),
+                              ("blanque", 1888, 0), ("aubisque", 3630, 1100)):
         points = client.get(f"/static/lab/{key}.json").json()
         assert len(points) == count
         bearings = [degrees(atan2((b[0] - a[0]) * 81200, (b[1] - a[1]) * 111100))
-                    for a, b in zip(points[:90], points[1:])]
+                    for a, b in zip(points[start:start + 90], points[start + 1:])]
         turns = [abs((b - a + 180) % 360 - 180) for a, b in zip(bearings, bearings[3:])]
         assert max(turns) < 65, key
 

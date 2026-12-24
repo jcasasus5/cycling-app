@@ -1,5 +1,6 @@
 """Build 3D landscapes. Input sources and grid conventions in static/lab/sources/geography.md."""
 
+import curvas
 import rasterio
 from scipy.spatial import cKDTree
 from PIL import Image
@@ -141,8 +142,8 @@ boxes = dict(
     aubisque=(-0.45, 42.94, -0.31, 43.01),
     blanque=(-0.63, 43.04, -0.49, 43.11),
 )
-# Village corners that OSRM draws as right angles: metres from the start to soften, and
-# how much (standard deviation in metres).
+# Climbs rounded before curvas.py, which now finds the corners by itself. Metres
+# from the start to soften, and how much (standard deviation in metres).
 corners = dict(morcuera=(300, 9), navafria=(170, 14), canencia=(440, 11))
 cols = Path("/tmp/cols")
 
@@ -209,6 +210,20 @@ def climb(name, fr, automatic=False):
         line = line[line.index([-4.005816, 40.640592]) :]
     if name in corners:
         line = soften(line, *corners[name])
+    elif automatic or name in ("aubisque", "blanque"):
+        # Already published climbs keep their length.
+        line, bends = curvas.round_corners(line, same_length=not automatic)
+        for m, before, after, drift in bends:
+            if drift:
+                print(
+                    f"Curva redondeada en el km {m / 1000:.2f}: radio de {before:.0f} a "
+                    f"{after:.0f} m, a {drift:.1f} m como mucho del trazado original"
+                )
+            if after < 4:
+                print(
+                    f"Revisa el km {m / 1000:.2f}: giro casi en redondo. Si no es una "
+                    "horquilla real, ajusta la salida o los puntos --via."
+                )
     x, y = np.array(line).T
     dist = np.r_[0, Geod(ellps="WGS84").inv(x[:-1], y[:-1], x[1:], y[1:])[2].cumsum()]
     steps = np.arange(0, dist[-1], 5)
@@ -228,12 +243,15 @@ def climb(name, fr, automatic=False):
             p = feature["properties"]
             if not automatic and p["cpx_numero"] not in refs:
                 continue
+            # Fords come as text instead of a level: they are on the ground.
+            above = p["position_par_rapport_au_sol"]
+            above = 0 if above == "Gué ou radier" else int(above)
             for point in feature["geometry"]["coordinates"]:
                 vertices.append(
                     [
                         *point,
                         p["largeur_de_chaussee"] or 5.5,
-                        int(p["position_par_rapport_au_sol"]),
+                        above,
                     ]
                 )
         v = np.array(vertices, dtype=float).reshape(-1, 5)
