@@ -5,6 +5,7 @@ import { TYPICAL_FTP } from "./lab/stance.js?v=1";
 import { fullView, FULL_ICON, EXIT_ICON } from "./lab/fullscreen.js?v=1";
 import { powerZones, estimateFtp, rampExhausted, zoneFor, recentPower, raisesFtp } from "./ftp.js";
 import { FtmsTrainer } from "./ftms-trainer.js";
+import { loadBlog } from "./blog.js";
 
 const app = document.querySelector("#app");
 const navButtons = document.querySelectorAll("[data-view]");
@@ -33,6 +34,7 @@ const state = {
   routes: [],
   personalOpen: false,
   activities: [],
+  blogPage: null,
   settings: null,
   strava: null,
   selectedRoute: null,
@@ -64,7 +66,10 @@ const state = {
 };
 
 navButtons.forEach((button) => {
-  button.addEventListener("click", () => {
+  button.addEventListener("click", (event) => {
+    // The blog entry is a link: with a modifier key it opens its public page.
+    if (button.href && (event.ctrlKey || event.metaKey || event.shiftKey)) return;
+    event.preventDefault();
     navigateToView(button.dataset.view);
   });
 });
@@ -266,7 +271,16 @@ async function navigateToView(view, personalOpen = false) {
     // refresh() already loads personal routes on sign-in and after writes.
     state.personalOpen = personalOpen;
   }
+  if (view === "blog") return openBlog("/blog");
   setView(view);
+}
+
+function openBlog(path) {
+  return withLoading("Cargando blog...", async () => {
+    state.blogPage = await loadBlog(path, { open: openBlog, leave: () => navigateToView("routes") });
+    setView("blog");
+    window.scrollTo(0, 0);
+  });
 }
 
 function render() {
@@ -310,6 +324,7 @@ function render() {
   if (state.view === "activities") app.innerHTML = renderActivities();
   if (state.view === "profile") app.innerHTML = renderProfile();
   if (state.view === "settings") app.innerHTML = renderSettings();
+  if (state.view === "blog") app.replaceChildren(state.blogPage);
 
   if (state.routeModalOpen && state.selectedRoute) app.insertAdjacentHTML("beforeend", renderRouteModal());
   if (state.activityModalOpen && state.selectedActivity) app.insertAdjacentHTML("beforeend", renderActivityModal());

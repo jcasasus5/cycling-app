@@ -181,7 +181,7 @@ La clave solo se usa para analizar imagenes de perfiles de altimetria. El contro
 
 ## Blog e iFlySEO
 
-El blog es público y se sirve en `/blog`, con una página por artículo, `sitemap.xml` y `robots.txt`. `app/blog.py` genera el HTML en el servidor para que los buscadores lo lean completo. Los artículos llegan desde iFlySEO por un webhook firmado y se guardan en `blog_posts` (Supabase en producción, SQLite en local).
+El blog es público y se sirve en `/blog`, con una página por artículo, `sitemap.xml` y `robots.txt`. `app/blog.py` genera el HTML en el servidor para que los buscadores lo lean completo. Dentro de la app, **Blog** muestra esas mismas páginas junto al menú (`static/blog.js`) y filtra su HTML. Los artículos llegan desde iFlySEO por un webhook firmado y se guardan en `blog_posts` (Supabase en producción, SQLite en local).
 
 Para conectarlo:
 

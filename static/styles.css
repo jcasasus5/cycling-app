@@ -316,7 +316,7 @@ svg {
   box-shadow: none;
 }
 
-.sidebar nav button.active {
+.sidebar nav :is(button, a).active {
   border-color: rgba(255, 255, 255, 0.68);
   background: rgba(255, 255, 255, 0.88);
   color: var(--brand-deep);
@@ -344,7 +344,7 @@ svg {
   stroke-linejoin: round;
 }
 
-.sidebar nav button.active .nav-icon {
+.sidebar nav :is(button, a).active .nav-icon {
   background: var(--brand);
   color: #ffffff;
   box-shadow: 0 8px 18px rgba(23, 130, 118, 0.22);
@@ -2073,7 +2073,7 @@ input[type="checkbox"] {
     line-height: 1;
   }
 
-  .sidebar nav button.active {
+  .sidebar nav :is(button, a).active {
     background: rgba(255, 255, 255, 0.9);
   }
 

@@ -1,6 +1,7 @@
 """Public blog, filled by iFlySEO through its signed publishing webhook.
 
 Pages are rendered here, without JavaScript, so search engines read them whole.
+static/blog.js shows the same pages inside the app, next to its menu.
 """
 
 from __future__ import annotations
@@ -128,12 +129,14 @@ def index(request: Request) -> HTMLResponse:
     posts = _store().list_blog_posts()
     cards = "".join(_card(post) for post in posts)
     body = f"""
-      <header class="blog-hero">
-        <span class="eyebrow">Blog</span>
-        <h1>Historias y consejos para subir mejor</h1>
-        <p>{escape(DESCRIPTION)}</p>
+      <header class="blog-hero page-header">
+        <div>
+          <span class="eyebrow">Blog</span>
+          <h1>Historias y consejos para subir mejor</h1>
+          <p>{escape(DESCRIPTION)}</p>
+        </div>
       </header>
-      {f'<div class="cards">{cards}</div>' if cards else '<p class="empty">Muy pronto publicaremos aquí los primeros artículos.</p>'}"""
+      {f'<div class="post-cards">{cards}</div>' if cards else '<p class="no-posts">Muy pronto publicaremos aquí los primeros artículos.</p>'}"""
     return _page(f"{_site_url(request)}/blog", TITLE, DESCRIPTION, body)
 
 
@@ -198,9 +201,9 @@ def _date(post: BlogPost) -> str:
 def _card(post: BlogPost) -> str:
     image = f'<img src="{escape(post.image_url)}" alt="" loading="lazy" />' if post.image_url else ""
     return f"""
-        <a class="card" href="/blog/{post.slug}">
-          <span class="card-image">{image}</span>
-          <span class="card-copy">{_date(post)}<strong>{escape(post.title)}</strong><span>{escape(post.description)}</span></span>
+        <a class="post-card" href="/blog/{post.slug}">
+          <span class="post-image">{image}</span>
+          <span class="post-copy">{_date(post)}<strong>{escape(post.title)}</strong><span>{escape(post.description)}</span></span>
         </a>"""
 
 
@@ -253,14 +256,14 @@ def _page(
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
     <link rel="stylesheet" href="/static/blog.css" />
   </head>
-  <body>
+  <body class="blog-page">
     <nav class="topbar" aria-label="Principal">
       <a class="brand" href="/"><img src="/static/logo.svg" alt="" width="40" height="40" />Climber</a>
       <a href="/blog">Blog</a>
       <a href="/#3d">Puertos 3D</a>
       <a class="button" href="/">Entrar</a>
     </nav>
-    <main>{body}
+    <main class="blog">{body}
     </main>
     <footer>Climber · Indoor cycling studio</footer>
   </body>
