@@ -68,9 +68,9 @@
     "id": "navafria",
     "stats": {
       "distance_km": 11.47,
-      "elevation_gain_m": 661,
+      "elevation_gain_m": 666,
       "end_altitude_m": 1770.97,
-      "avg_grade_percent": 5.74,
+      "avg_grade_percent": 5.8,
       "max_grade_percent": 11.5
     },
     "name": "Navafría",
@@ -82,7 +82,7 @@
       "distance_km": 9.365,
       "elevation_gain_m": 633,
       "end_altitude_m": 1773.09,
-      "avg_grade_percent": 6.65,
+      "avg_grade_percent": 6.64,
       "max_grade_percent": 11.9
     },
     "name": "La Morcuera",
@@ -133,10 +133,10 @@
     "fr": false,
     "stats": {
       "distance_km": 7.57,
-      "elevation_gain_m": 390,
+      "elevation_gain_m": 364,
       "end_altitude_m": 1504.72,
-      "avg_grade_percent": 4.75,
-      "max_grade_percent": 18.4
+      "avg_grade_percent": 4.48,
+      "max_grade_percent": 9.6
     }
   },
   {

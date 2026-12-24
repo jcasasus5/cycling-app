@@ -72,6 +72,20 @@ def test_portalet_and_mapped_scenery():
             assert scene["water"] and [13965, "Gabas"] in scene["signs"]
 
 
+def test_climbs_leave_the_village_without_sharp_turns():
+    from math import atan2, degrees
+
+    client = TestClient(app)
+    # Climb records and ghosts depend on the length.
+    for key, count in (("morcuera", 1874), ("navafria", 2295), ("canencia", 1515)):
+        points = client.get(f"/static/lab/{key}.json").json()
+        assert len(points) == count
+        bearings = [degrees(atan2((b[0] - a[0]) * 81200, (b[1] - a[1]) * 111100))
+                    for a, b in zip(points[:60], points[1:])]
+        turns = [abs((b - a + 180) % 360 - 180) for a, b in zip(bearings, bearings[3:])]
+        assert max(turns) < 35, key
+
+
 def test_personal_3d_routes():
     import subprocess
     from pathlib import Path
