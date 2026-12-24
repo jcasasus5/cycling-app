@@ -132,7 +132,11 @@ export function mountRide(slot, training, profile, effort) {
   }
   const host = document.createElement("div");
   host.className = "climb-stage";
-  host.textContent = "Cargando paisaje 3D…";
+  const loading = document.createElement("div");
+  loading.className = "climb-loading";
+  loading.setAttribute("role", "status");
+  loading.innerHTML = '<span class="spinner" aria-hidden="true"></span>Cargando ruta 3D…';
+  host.append(loading);
   slot.append(host);
   const current = (ride = { host, training });
   function fallback() {
@@ -156,7 +160,7 @@ export function mountRide(slot, training, profile, effort) {
       );
       if (ride !== current) return draw.dispose();
       current.draw = draw;
-      host.firstChild.remove();
+      loading.remove();
       const legs = new Legs(), stance = new Stance();
       let last = performance.now(),
         meters = training.km * 1000,

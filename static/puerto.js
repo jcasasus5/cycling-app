@@ -5,7 +5,7 @@ import {
   alignClimbStops,
   climbProfile,
   drawClimbProfile,
-} from "./lab/climbs.js?v=9";
+} from "./lab/climbs.js?v=10";
 import { Legs, Stance, TYPICAL_FTP, climbingEffort } from "./lab/stance.js?v=1";
 import { FtmsTrainer } from "./ftms-trainer.js";
 import { fullView, FULL_ICON, EXIT_ICON } from "./lab/fullscreen.js?v=1";

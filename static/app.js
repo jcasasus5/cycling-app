@@ -1,5 +1,5 @@
 import { simulateSecond, trainerProfile, resistanceGrade, smoothGrade } from "./ride-physics.js";
-import { averageGrade, climbStops, alignClimbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=9";
+import { averageGrade, climbStops, alignClimbStops, climbs, climbFor, climbProfile, ridingSegment, mountRide, drawClimbProfile } from "./lab/climbs.js?v=10";
 import { MAX_GHOSTS, KITS, ghostTrack, standings, rideStep, rideClock, finishSeconds } from "./lab/ghost-track.js?v=2";
 import { TYPICAL_FTP } from "./lab/stance.js?v=1";
 import { fullView, FULL_ICON, EXIT_ICON } from "./lab/fullscreen.js?v=1";
@@ -331,7 +331,7 @@ function renderAuth() {
     <section class="auth-layout">
       <div class="auth-visual">
         <div class="auth-visual-brand">
-          <span class="auth-logo" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M7 33 17 19l7 9 6-12 11 17"/><circle cx="35" cy="13" r="3"/></svg></span>
+          <span class="auth-logo" aria-hidden="true"><img src="/static/logo.svg" alt="" /></span>
           <span><strong>Climber</strong><small>Indoor cycling studio</small></span>
         </div>
         <div class="auth-visual-copy">
