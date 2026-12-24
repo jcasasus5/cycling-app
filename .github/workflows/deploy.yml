@@ -120,8 +120,10 @@ jobs:
       - name: Deploy the tested build to Vercel production
         env:
           CLIMBER_SHARED_KEY_TOKEN: ${{ secrets.CLIMBER_SHARED_KEY_TOKEN }}
+          # Optional: without it the blog is readable but accepts no deliveries.
+          IFLYSEO_WEBHOOK_SECRET: ${{ secrets.IFLYSEO_WEBHOOK_SECRET }}
         run: |
           : "${CLIMBER_SHARED_KEY_TOKEN:?Missing CLIMBER_SHARED_KEY_TOKEN}"
-          vercel deploy --env "CLIMBER_SHARED_KEY_TOKEN=$CLIMBER_SHARED_KEY_TOKEN" --prebuilt --prod --yes --token="$VERCEL_TOKEN" > deployment-url.txt
+          vercel deploy --env "CLIMBER_SHARED_KEY_TOKEN=$CLIMBER_SHARED_KEY_TOKEN" ${IFLYSEO_WEBHOOK_SECRET:+--env "IFLYSEO_WEBHOOK_SECRET=$IFLYSEO_WEBHOOK_SECRET"} --prebuilt --prod --yes --token="$VERCEL_TOKEN" > deployment-url.txt
           deployment_url="$(tail -n 1 deployment-url.txt)"
           printf 'Production deployment: %s\n' "$deployment_url" >> "$GITHUB_STEP_SUMMARY"

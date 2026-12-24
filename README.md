@@ -179,6 +179,29 @@ En Supabase, aplica la migración `shared_openai_import`. El operador configura 
 
 La clave solo se usa para analizar imagenes de perfiles de altimetria. El control del rodillo no usa OpenAI.
 
+## Blog e iFlySEO
+
+El blog es público y se sirve en `/blog`, con una página por artículo, `sitemap.xml` y `robots.txt`. `app/blog.py` genera el HTML en el servidor para que los buscadores lo lean completo. Los artículos llegan desde iFlySEO por un webhook firmado y se guardan en `blog_posts` (Supabase en producción, SQLite en local).
+
+Para conectarlo:
+
+1. Crea un secreto aleatorio, guárdalo en GitHub y deja una copia en el portapapeles:
+
+   ```sh
+   S=$(openssl rand -hex 32); gh secret set IFLYSEO_WEBHOOK_SECRET --env production --body "$S"; printf %s "$S" | pbcopy
+   ```
+
+2. Despliega `main`. El secreto solo se aplica al desplegar. Si lo cambias, vuelve a ejecutar el workflow.
+3. En iFlySEO, abre **Conexión** en el panel del dominio, elige la plataforma genérica, escribe `https://<dominio>/api/iflyseo`, pega el secreto y pulsa **Comprobar endpoint**.
+
+Reglas del webhook:
+
+- Sin `IFLYSEO_WEBHOOK_SECRET` responde 503. Con una firma incorrecta responde 401.
+- Repetir una entrega no crea duplicados. Una versión nueva sustituye el texto y conserva la dirección y la fecha.
+- Las páginas del blog no ejecutan scripts (cabecera `Content-Security-Policy`), porque comparten dominio con la sesión de la app.
+- Para escribir en Supabase el servidor usa `CLIMBER_SHARED_KEY_TOKEN`, el mismo token de la importación compartida.
+- iFlySEO no avisa de los borrados. Para retirar un artículo, borra su fila en `blog_posts` desde el panel de Supabase.
+
 ## Strava
 
 ### Descarga de datos sin conectar Strava
@@ -218,6 +241,7 @@ Configura estos secretos en GitHub, en `Settings > Secrets and variables > Actio
 | `VERCEL_ORG_ID` | `orgId` del archivo local `.vercel/project.json` |
 | `VERCEL_PROJECT_ID` | `projectId` del archivo local `.vercel/project.json` |
 | `CLIMBER_SHARED_KEY_TOKEN` | Credencial del servidor para la importación compartida |
+| `IFLYSEO_WEBHOOK_SECRET` | Opcional. Secreto compartido con iFlySEO para publicar en el blog |
 | `SUPABASE_DB_PASSWORD` | Contraseña de la base de datos del proyecto |
 | `SUPABASE_PROJECT_ID` | Referencia del proyecto Supabase de producción |
 
@@ -252,7 +276,7 @@ APP_ENCRYPTION_KEY
 CLIMBER_SHARED_KEY_TOKEN
 ```
 
-Las variables `STRAVA_*` son opcionales y solo deben configurarse al activar la conexion automatica, despues de aplicar su migracion.
+`IFLYSEO_WEBHOOK_SECRET` es opcional y activa la publicación en el blog. Las variables `STRAVA_*` son opcionales y solo deben configurarse al activar la conexion automatica, despues de aplicar su migracion.
 
 La publishable key de Supabase puede aparecer en el navegador; la seguridad de los datos depende de la autenticacion y las politicas RLS. No se debe usar una `service_role` key en el frontend.
 

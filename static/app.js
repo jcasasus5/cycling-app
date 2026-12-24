@@ -354,6 +354,7 @@ function renderAuth() {
         </form>
         ${state.authMessage ? `<p class="auth-message">${escapeHtml(state.authMessage)}</p>` : ""}
         ${!recovering ? '<a class="explore-climbs" href="#3d">Explorar puertos 3D sin iniciar sesión ↗</a>' : ""}
+        <a class="read-blog" href="/blog">Leer el blog</a>
         <div class="auth-links">
           <button data-action="toggle-auth">${signingUp || recovering ? "Volver a iniciar sesión" : "Crear una cuenta"}</button>
           ${!signingUp && !recovering ? `<button data-action="recover-password">He olvidado mi contraseña</button>` : ""}

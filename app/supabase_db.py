@@ -15,6 +15,8 @@ from app.models import (
     ActivitySample,
     AppSettings,
     AppSettingsUpdate,
+    BlogPost,
+    BlogPostDetail,
     ClimbGhost,
     ClimbRecord,
     RideEffort,
@@ -44,19 +46,20 @@ def _activity_select() -> str:
     return columns + ",routes(name)"
 
 
-def _headers(auth: AuthContext, *, prefer: str | None = None) -> dict[str, str]:
+def _headers(auth: AuthContext | None, *, prefer: str | None = None) -> dict[str, str]:
     headers = {
         "apikey": os.environ["SUPABASE_PUBLISHABLE_KEY"],
-        "Authorization": f"Bearer {auth.access_token}",
         "Content-Type": "application/json",
     }
+    if auth:
+        headers["Authorization"] = f"Bearer {auth.access_token}"
     if prefer:
         headers["Prefer"] = prefer
     return headers
 
 
 def _request(
-    auth: AuthContext,
+    auth: AuthContext | None,
     method: str,
     path: str,
     *,
@@ -93,7 +96,7 @@ def _activity(row: dict[str, Any]) -> Activity:
     return Activity(**{**row, "route_name": route_name})
 
 
-def _all_rows(auth: AuthContext, path: str, params: dict[str, str]) -> list[dict[str, Any]]:
+def _all_rows(auth: AuthContext | None, path: str, params: dict[str, str]) -> list[dict[str, Any]]:
     rows = []
     while True:
         page = _request(auth, "GET", path, params={**params, "limit": "1000", "offset": str(len(rows))})
@@ -362,3 +365,21 @@ def update_settings(auth: AuthContext, settings: AppSettingsUpdate) -> AppSettin
         prefer="resolution=merge-duplicates,return=minimal",
     )
     return get_settings(auth)
+
+
+BLOG_SELECT = "id,slug,title,description,image_url,image_alt,published_at,updated_at"
+
+
+def list_blog_posts() -> list[BlogPost]:
+    rows = _all_rows(None, "blog_posts", {"select": BLOG_SELECT, "order": "published_at.desc,id.desc"})
+    return [BlogPost(**row) for row in rows]
+
+
+def get_blog_post(slug: str) -> BlogPostDetail | None:
+    rows = _request(None, "GET", "blog_posts", params={"slug": f"eq.{slug}", "select": f"{BLOG_SELECT},content"})
+    return BlogPostDetail(**rows[0]) if rows else None
+
+
+def publish_blog_post(article: dict[str, str | None]) -> dict[str, object]:
+    token = os.environ.get("CLIMBER_SHARED_KEY_TOKEN", "")
+    return _request(None, "POST", "rpc/publish_blog_post", json={"server_token": token, "article": article})

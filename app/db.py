@@ -15,6 +15,8 @@ from app.models import (
     ActivitySample,
     AppSettings,
     AppSettingsUpdate,
+    BlogPost,
+    BlogPostDetail,
     ClimbGhost,
     ClimbRecord,
     RideEffort,
@@ -109,6 +111,20 @@ def init_db() -> None:
               expires_at INTEGER NOT NULL,
               connected_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS blog_posts (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              slug TEXT NOT NULL UNIQUE,
+              title TEXT NOT NULL,
+              description TEXT NOT NULL,
+              content TEXT NOT NULL,
+              image_url TEXT NOT NULL,
+              image_alt TEXT NOT NULL,
+              published_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              source_post_id TEXT NOT NULL UNIQUE,
+              delivery_ids TEXT NOT NULL
             );
             """
         )
@@ -767,3 +783,55 @@ def update_activity(activity_id: int, draft: ActivityCreate) -> Activity | None:
             )
     activity = get_activity(activity_id)
     return activity.activity if activity else None
+
+
+def list_blog_posts() -> list[BlogPost]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM blog_posts ORDER BY published_at DESC, id DESC").fetchall()
+    return [BlogPost(**dict(row)) for row in rows]
+
+
+def get_blog_post(slug: str) -> BlogPostDetail | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM blog_posts WHERE slug = ?", (slug,)).fetchone()
+    return BlogPostDetail(**dict(row)) if row else None
+
+
+def publish_blog_post(article: dict[str, str | None]) -> dict[str, object]:
+    """Same rules as public.publish_blog_post in the blog migration."""
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT id, slug FROM blog_posts
+               WHERE EXISTS (SELECT 1 FROM json_each(delivery_ids) WHERE value = :delivery_id)""",
+            article,
+        ).fetchone()
+        if row:
+            return dict(row)
+        row = conn.execute(
+            """SELECT id, slug FROM blog_posts
+               WHERE source_post_id IN (:post_id, :replaces_post_id) OR CAST(id AS TEXT) = :replaces_remote_id
+               ORDER BY source_post_id = :post_id DESC, id LIMIT 1""",
+            article,
+        ).fetchone()
+        if row:
+            conn.execute(
+                """UPDATE blog_posts SET title = :title, description = :description, content = :content,
+                     image_url = :image_url, image_alt = :image_alt, updated_at = :now, source_post_id = :post_id,
+                     delivery_ids = json_insert(delivery_ids, '$[#]', :delivery_id)
+                   WHERE id = :id""",
+                {**article, "now": now_iso(), "id": row["id"]},
+            )
+            return dict(row)
+        slug, suffix = article["slug"], 1
+        while conn.execute("SELECT 1 FROM blog_posts WHERE slug = ?", (slug,)).fetchone():
+            suffix += 1
+            slug = f"{article['slug']}-{suffix}"
+        cursor = conn.execute(
+            """INSERT INTO blog_posts (slug, title, description, content, image_url, image_alt, published_at,
+                 updated_at, source_post_id, delivery_ids)
+               VALUES (:slug, :title, :description, :content, :image_url, :image_alt, :published_at,
+                 :now, :post_id, json_array(:delivery_id))""",
+            {**article, "slug": slug, "now": now_iso()},
+        )
+        return {"id": cursor.lastrowid, "slug": slug}

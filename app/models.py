@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -196,3 +197,18 @@ class AppSettingsUpdate(RideSettings):
 class ImportResult(BaseModel):
     draft: RouteCreate
     image_path: str
+
+
+class BlogPost(BaseModel):
+    id: int
+    slug: str
+    title: str
+    description: str
+    image_url: str
+    image_alt: str
+    published_at: datetime
+    updated_at: datetime
+
+
+class BlogPostDetail(BlogPost):
+    content: str

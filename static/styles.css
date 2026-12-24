@@ -287,7 +287,7 @@ svg {
   gap: 7px;
 }
 
-.sidebar nav button {
+.sidebar nav :is(button, a) {
   width: 100%;
   min-height: 52px;
   display: flex;
@@ -301,7 +301,15 @@ svg {
   box-shadow: none;
 }
 
-.sidebar nav button:hover {
+.sidebar nav a {
+  border: 1px solid transparent;
+  border-radius: 14px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.sidebar nav :is(button, a):hover {
   border-color: rgba(23, 130, 118, 0.1);
   background: rgba(255, 255, 255, 0.52);
   color: var(--brand-strong);
@@ -1896,7 +1904,7 @@ input[type="checkbox"] {
     gap: 4px;
   }
 
-  .sidebar nav button {
+  .sidebar nav :is(button, a) {
     min-height: 46px;
     padding: 5px 9px;
   }
@@ -2048,11 +2056,11 @@ input[type="checkbox"] {
 
   .sidebar nav {
     height: 100%;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
   }
 
-  .sidebar nav button {
+  .sidebar nav :is(button, a) {
     min-width: 0;
     min-height: 0;
     height: 100%;
@@ -2269,7 +2277,7 @@ input[type="checkbox"] {
     border-radius: 22px;
   }
 
-  .sidebar nav button {
+  .sidebar nav :is(button, a) {
     font-size: 9px;
   }
 
@@ -2561,8 +2569,8 @@ input[type="checkbox"] {
 .grade-summary strong { color: #106a58; }
 .guest-heading { display: flex; justify-content: space-between; align-items: center; }
 .guest-heading strong { font-size: 24px; letter-spacing: -.05em; }
-.guest-heading a, .explore-climbs { color: #106a58; font-weight: 700; }
-.explore-climbs { text-align: center; font-size: 14px; }
+.guest-heading a, .explore-climbs, .read-blog { color: #106a58; font-weight: 700; }
+.explore-climbs, .read-blog { text-align: center; font-size: 14px; }
 .guest-climbs .fixed-card { border: 1px solid var(--line); }
 .guest-climbs .fixed-card:hover { border-color: var(--brand); }
 
